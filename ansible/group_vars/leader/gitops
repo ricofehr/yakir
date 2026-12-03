@@ -2,6 +2,7 @@
 
 gitops_namespace: "kube-gitops"
 gitops_cnpg_namespace: "kube-cnpg"
+gitops_monitoring_namespace: "{{ monitoring_namespace }}"
 
 gitops_domain: "{{ global_domain }}"
 gitops_argocd_domain: "gitops.{{ global_domain }}"
