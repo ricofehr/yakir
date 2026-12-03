@@ -349,6 +349,102 @@
             NEO4J_AUTH: "{{ gitops_neo4j_user }}/{{ gitops_neo4j_password }}"
             NEO4J_PASSWORD: "{{ gitops_neo4j_password }}"
 
+- name: Look up existing NextSRE ntfy authentication secret
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ gitops_ntfy_auth_secret }}"
+    namespace: "{{ gitops_nextsre_namespace }}"
+  register: gitops_ntfy_auth_lookup
+  no_log: true
+
+- name: Note whether NextSRE ntfy authentication secret is already populated
+  ansible.builtin.set_fact:
+    gitops_ntfy_auth_ready: >-
+      {{
+        'auth-users' in stored
+        and 'auth-tokens' in stored
+      }}
+  vars:
+    stored: "{{ (gitops_ntfy_auth_lookup.resources | first | default({})).data | default({}) }}"
+  no_log: true
+
+- name: Provision NextSRE ntfy authentication secret when none is stored
+  when: not gitops_ntfy_auth_ready
+  no_log: true
+  block:
+    - name: Look up existing Alertmanager ntfy token in monitoring namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ gitops_alertmanager_ntfy_token_secret }}"
+        namespace: "{{ gitops_monitoring_namespace }}"
+      register: gitops_am_ntfy_lookup
+
+    - name: Generate NextSRE ntfy passwords and tokens
+      ansible.builtin.set_fact:
+        gitops_ntfy_admin_password: "{{ lookup('community.general.random_string', length=28, special=false) }}"
+        gitops_ntfy_nextsre_password: "{{ lookup('community.general.random_string', length=32, special=false) }}"
+        gitops_ntfy_am_password: "{{ lookup('community.general.random_string', length=32, special=false) }}"
+        gitops_ntfy_admin_token: "tk_{{ lookup('community.general.random_string', length=29, upper=false, special=false) }}"
+        gitops_ntfy_nextsre_token: "tk_{{ lookup('community.general.random_string', length=29, upper=false, special=false) }}"
+        gitops_ntfy_am_token: >-
+          {{
+            candidate
+            if (candidate is match('^tk_[a-z0-9]{29}$'))
+            else ('tk_' ~ lookup('community.general.random_string', length=29, upper=false, special=false))
+          }}
+      vars:
+        stored: "{{ (gitops_am_ntfy_lookup.resources | first | default({})).data | default({}) }}"
+        candidate: "{{ (stored.token | b64decode | trim) if ('token' in stored) else '' }}"
+
+    - name: Hash NextSRE ntfy account passwords with bcrypt on controller
+      ansible.builtin.command:
+        cmd: >-
+          {{ ansible_playbook_python }} -c
+          "import bcrypt, sys; print(bcrypt.hashpw(sys.stdin.read().encode(), bcrypt.gensalt(10)).decode())"
+        stdin: "{{ item.password }}"
+        stdin_add_newline: false
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      register: gitops_ntfy_hashes
+      loop:
+        - {user: admin, role: admin, password: "{{ gitops_ntfy_admin_password }}"}
+        - {user: nextsre, role: user, password: "{{ gitops_ntfy_nextsre_password }}"}
+        - {user: alertmanager, role: user, password: "{{ gitops_ntfy_am_password }}"}
+
+    - name: Store NextSRE ntfy authentication secret
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ gitops_ntfy_auth_secret }}"
+            namespace: "{{ gitops_nextsre_namespace }}"
+          type: Opaque
+          stringData:
+            auth-users: >-
+              {{
+                [
+                  'admin:' ~ (gitops_ntfy_hashes.results[0].stdout | trim) ~ ':admin',
+                  'nextsre:' ~ (gitops_ntfy_hashes.results[1].stdout | trim) ~ ':user',
+                  'alertmanager:' ~ (gitops_ntfy_hashes.results[2].stdout | trim) ~ ':user',
+                ] | join(',')
+              }}
+            auth-tokens: >-
+              {{
+                [
+                  'admin:' ~ (gitops_ntfy_admin_token | trim) ~ ':admin',
+                  'nextsre:' ~ (gitops_ntfy_nextsre_token | trim) ~ ':nextsre',
+                  'alertmanager:' ~ (gitops_ntfy_am_token | trim) ~ ':alertmanager',
+                ] | join(',')
+              }}
+            nextsre-token: "{{ gitops_ntfy_nextsre_token | trim }}"
+            alertmanager-token: "{{ gitops_ntfy_am_token | trim }}"
+
 - name: Bootstrap GitLab's credentials and its off-site backup store
   ansible.builtin.import_tasks: gitlab.yml
 

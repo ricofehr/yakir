@@ -71,6 +71,65 @@
   when: (monitoring_nextsre_token_lookup.resources | length) > 0
   no_log: true
 
+- name: Look up the existing Alertmanager ntfy webhook token
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ monitoring_ntfy_token_secret }}"
+    namespace: "{{ monitoring_namespace }}"
+  register: monitoring_ntfy_token_lookup
+  no_log: true
+
+- name: Note whether Alertmanager ntfy webhook token is already valid
+  ansible.builtin.set_fact:
+    monitoring_ntfy_token_ready: >-
+      {{
+        'token' in stored
+        and ((stored.token | b64decode | trim) is match('^tk_[a-z0-9]{29}$'))
+      }}
+  vars:
+    stored: "{{ (monitoring_ntfy_token_lookup.resources | first | default({})).data | default({}) }}"
+  no_log: true
+
+- name: Provision Alertmanager ntfy webhook token when not present
+  when: not monitoring_ntfy_token_ready
+  no_log: true
+  block:
+    # monitoring runs before gitops on a fresh cluster, so monitoring_nextsre_namespace
+    # may not exist yet; k8s_info returns an empty list in that case.
+    - name: Look up existing NextSRE ntfy auth secret to reuse Alertmanager token
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ monitoring_ntfy_auth_secret }}"
+        namespace: "{{ monitoring_nextsre_namespace }}"
+      register: monitoring_ntfy_auth_lookup
+
+    - name: Resolve Alertmanager ntfy token from existing NextSRE secret or generate one
+      ansible.builtin.set_fact:
+        monitoring_ntfy_token: >-
+          {{
+            candidate
+            if (candidate is match('^tk_[a-z0-9]{29}$'))
+            else ('tk_' ~ lookup('community.general.random_string', length=29, upper=false, special=false))
+          }}
+      vars:
+        stored: "{{ (monitoring_ntfy_auth_lookup.resources | first | default({})).data | default({}) }}"
+        candidate: "{{ (stored['alertmanager-token'] | b64decode | trim) if ('alertmanager-token' in stored) else '' }}"
+
+    - name: Store Alertmanager ntfy webhook token secret
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ monitoring_ntfy_token_secret }}"
+            namespace: "{{ monitoring_namespace }}"
+          type: Opaque
+          stringData:
+            token: "{{ monitoring_ntfy_token | trim }}"
+
 - name: Deploy Prometheus
   kubernetes.core.helm:
     name: prometheus
@@ -87,6 +146,11 @@
             subPath: ""
             secretName: "{{ monitoring_nextsre_token_secret }}"
             readOnly: true
+          - name: ntfy-token
+            mountPath: /etc/alertmanager/secrets/ntfy
+            subPath: ""
+            secretName: "{{ monitoring_ntfy_token_secret }}"
+            readOnly: true
         config:
           global: {}
           templates:
@@ -101,6 +165,14 @@
                     authorization:
                       type: Bearer
                       credentials_file: /etc/alertmanager/secrets/nextsre/token
+            - name: ntfy
+              webhook_configs:
+                - url: "{{ monitoring_ntfy_webhook_url }}"
+                  send_resolved: true
+                  http_config:
+                    authorization:
+                      type: Bearer
+                      credentials_file: /etc/alertmanager/secrets/ntfy/token
           route:
             group_wait: 10s
             group_interval: 5m
@@ -111,6 +183,9 @@
                 matchers:
                   - severity =~ "warning|critical|fatal"
                 continue: true
+              - receiver: ntfy
+                matchers:
+                  - severity =~ "warning|critical|fatal"
       serverFiles:
         alerting_rules.yml:
           groups:
