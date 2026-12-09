@@ -9,6 +9,14 @@ cni_calico_repo: https://raw.githubusercontent.com/projectcalico/calico/{{ cni_c
 cni_cilium_version: "1.13.4"
 cni_cilium_helm_repo: "https://helm.cilium.io/"
 cni_cilium_namespace: kube-cilium
+# Whether Cilium owns /etc/cni/net.d alone, renaming every other CNI
+# configuration away. False lets a meta-plugin such as Multus sit in front of it.
+cni_cilium_exclusive: true
+# Where this role records, on the agents' pod template, the ownership they run with.
+cni_cilium_exclusive_annotation: "yakir.io/cni-exclusive"
+# The Multus daemon an exclusive Cilium must not find on the cluster.
+cni_multus_namespace: "kube-system"
+cni_multus_daemonset: "kube-multus-ds"
 cni_cilium_node_taints: "node.cilium.io/agent-not-ready=true:NoExecute"
 
 cni_flannel_version: "v0.22.0"

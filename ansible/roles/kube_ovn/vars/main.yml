@@ -1,0 +1,20 @@
+---
+
+# The chart archive of the pinned release. A Helm repository can republish a
+# version, and this chart runs privileged on every node: it is installed only
+# when it is the archive this role was written against. Bump the checksum with
+# kube_ovn_version.
+kube_ovn_chart: "kube-ovn-v2"
+kube_ovn_chart_url: "https://kubeovn.github.io/kube-ovn/{{ kube_ovn_chart }}-{{ kube_ovn_version }}.tgz"
+kube_ovn_chart_sha256: "27711d3375b87d22bf04aacc03e77d6d991783763d991eb3bc26c2a6abcdf2fd"
+# Kube-OVN reads its NAT gateway settings from kube-system, wherever it runs.
+kube_ovn_namespace: "kube-system"
+# The chart schedules OVN's central databases on the nodes carrying this label.
+kube_ovn_master_label:
+  kube-ovn/role: master
+kube_ovn_pod_selector: "app.kubernetes.io/part-of=kube-ovn"
+# Its CNI configuration must sort after the primary CNI's (05-cilium.conflist,
+# 10-calico.conflist, 10-flannel.conflist): the first file is the pod network.
+kube_ovn_cni_config_priority: "90"
+
+...

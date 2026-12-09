@@ -26,6 +26,39 @@
     kind: Namespace
     state: present
 
+# An exclusive Cilium renames every other file of the CNI directory away at its
+# next start: on a cluster where Multus fronts the pods, that silently detaches
+# every new pod from its secondary networks.
+- name: Look for a Multus daemon that an exclusive Cilium would break
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: DaemonSet
+    name: "{{ cni_multus_daemonset }}"
+    namespace: "{{ cni_multus_namespace }}"
+  register: cni_multus_lookup
+  when: cni_cilium_exclusive | bool
+
+- name: Refuse to take the CNI directory back from Multus
+  ansible.builtin.assert:
+    that: cni_multus_lookup.resources | length == 0
+    fail_msg: >-
+      Multus runs on this cluster, so it was deployed with the cloud-in-k8s
+      prerequisites, and this run does not carry their switch
+      (global_cloud_in_k8s_enabled, --cloud-in-k8s). Add it and run again. To
+      really go back, remove Multus and Kube-OVN first (see the README).
+  when: cni_cilium_exclusive | bool
+
+# What the running agents were started with, recorded by this role on their pod
+# template (see below). Absent on a first install and on a cluster that never
+# shared the directory, where the chart default, exclusive, is in force.
+- name: Read how the running Cilium agents own the CNI directory
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: DaemonSet
+    name: cilium
+    namespace: "{{ cni_cilium_namespace }}"
+  register: cni_cilium_agents_before
+
 - name: Deploy Cilium
   kubernetes.core.helm:
     name: cilium
@@ -37,6 +70,39 @@
         value_type: string
       - value: k8s.requireIPv4PodCIDR=true
         value_type: raw
+      - value: cni.exclusive={{ cni_cilium_exclusive | bool | lower }}
+        value_type: raw
+
+# The agent reads the setting at start, and the chart does not roll the agents
+# on a ConfigMap change. The value they run with is recorded on their pod
+# template, and it is that record, not the ConfigMap, the wanted value is
+# compared to: a run cut short after the upgrade above restarts them on the
+# next one. Changing the annotation is itself what rolls the agents, node by
+# node; running pods keep their network through it.
+- name: Apply a changed CNI directory ownership to the running Cilium agents
+  when: >-
+    ((cni_cilium_agents_before.resources | first | default({})).spec.template.metadata.annotations
+     | default({}))[cni_cilium_exclusive_annotation] | default('true')
+    != (cni_cilium_exclusive | bool | string | lower)
+  block:
+    - name: Restart the Cilium agents so every node applies the new CNI directory ownership
+      kubernetes.core.k8s:
+        state: patched
+        api_version: apps/v1
+        kind: DaemonSet
+        name: cilium
+        namespace: "{{ cni_cilium_namespace }}"
+        definition:
+          spec:
+            template:
+              metadata:
+                annotations: "{{ {cni_cilium_exclusive_annotation: cni_cilium_exclusive | bool | string | lower} }}"
+
+    - name: Wait for the restarted Cilium agent on every node
+      ansible.builtin.command: >-
+        kubectl rollout status daemonset/cilium
+        --namespace={{ cni_cilium_namespace }} --timeout=1200s
+      changed_when: false
 
 # Terminal pods are excluded, not matched by --all: an Evicted corpse never goes
 # Ready and holds the wait for its full timeout. Pending must stay in the set -

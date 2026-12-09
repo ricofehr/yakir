@@ -88,6 +88,10 @@ Vagrantfile                 File created (symlink to targeted file on vagrantfil
 | Reflector | v10.0.65 | Mirror an annotated ConfigMap or Secret into other namespaces, and keep the copies in step |
 | Argo CD | v3.5.3 | GitOps controller reconciling the ai-factory applications (deployed only with --gitops-repo) |
 | CloudNativePG | v1.30.0 | PostgreSQL operator backing the ai-factory applications (deployed only with --gitops-repo) |
+| Kube-OVN | v1.17.2 | Secondary pod networks (VPCs, NAT gateways) next to the primary CNI (deployed only with --cloud-in-k8s) |
+| Multus | v4.3.2 | CNI meta-plugin attaching pods to those networks (deployed only with --cloud-in-k8s) |
+| CDI | v1.67.0 | Imports disk images into persistent volumes (deployed only with --cloud-in-k8s) |
+| KubeVirt | v1.10.0 | Runs virtual machines on the workers (deployed only with --cloud-in-k8s) |
 
 ## Vagrant deployment
 
@@ -267,6 +271,13 @@ Usage: ./deploy-to-libvirt [options]
                                   file holding the passphrase GitLab's off-site rails-secret copies are encrypted with
 --minio-admin-credentials-file xxxx
                                   yaml file (accessKey, secretKey) of a MinIO admin, to set up GitLab's off-site store
+--cloud-in-k8s                    install the cloud-in-k8s prerequisites (shared CNI directory, Kube-OVN, Multus, CDI, KubeVirt);
+                                  once given for a cluster, give it on every later run
+--nat-external-cidr xxxx          network the NAT gateways take their external addresses from: the nodes' own network,
+                                  e.g. 192.0.2.0/24 (needs --cloud-in-k8s and the two flags below)
+--nat-external-gateway xxxx       gateway of that network, e.g. 192.0.2.1
+--nat-external-exclude-ips xxxx   addresses or first..last ranges of that network never given to a NAT gateway (comma separated):
+                                  everything in use on it, e.g. 192.0.2.1..192.0.2.199
 --ansible-tags xxxx               only run the ansible roles with these tags (comma separated), e.g. on a live cluster
 ```
 
@@ -278,6 +289,17 @@ Example
       --apt-repository-mirror https://nexus.mydomain.io/repository/noble \
       --pypi-repository-mirror https://nexus.mydomain.io/repository/pypi-all \
       --kube-domain k8s.mydomain.io
+```
+
+Example with the [cloud-in-k8s prerequisites](#cloud-in-k8s-prerequisites) and an external
+network for its NAT gateways
+```bash
+./deploy-to-libvirt -c cilium \
+      --kube-domain k8s.mydomain.io \
+      --cloud-in-k8s \
+      --nat-external-cidr 192.0.2.0/24 \
+      --nat-external-gateway 192.0.2.1 \
+      --nat-external-exclude-ips 192.0.2.1..192.0.2.199
 ```
 
 ## Backup
@@ -578,6 +600,17 @@ operator's. The cluster-scoped whitelist adds `ValidatingAdmissionPolicy` and it
 the operator kinds: GitLab's chart narrows, by admission policy, the Secret creation RBAC
 cannot narrow by name. Weigh any addition, since each one widens what a commit can do.
 
+With `--cloud-in-k8s`, one more destination is admitted: `cloud-in-k8s`, the namespace of
+that platform, which the role creates at Pod Security `baseline`. The project also gains a
+second source, `https://github.com/ricofehr/cloud-in-k8s.git`, so that an Application can
+take the chart from the platform's own repository, at a revision ai-factory pins. Weigh it
+like a destination: whoever can write to that repository can have Argo CD apply what its
+chart renders, within the project's limits. No cluster-scoped kind had to be added for it:
+its chart creates CustomResourceDefinitions, ClusterRoles, a ClusterRoleBinding and an
+admission policy with its binding, all on the whitelist already, and renders neither a
+`Secret` nor a `DaemonSet`. The `cloud-<project>` namespaces its controller creates at
+runtime are not destinations: they belong to the platform, outside Argo CD.
+
 One destination stands apart: `ai-build`, the factory's shared BuildKit, is created at Pod
 Security `privileged`, because rootless BuildKit needs seccomp `Unconfined`. The other
 namespaces the role creates for the factory (`gitops_app_namespaces`) enforce `baseline`.
@@ -660,6 +693,200 @@ Once Argo CD is up, get the initial admin password with
 kubectl -n kube-gitops get secret argocd-initial-admin-secret \
   -o jsonpath='{.data.password}' | base64 -d
 ```
+
+## cloud-in-k8s prerequisites
+
+[cloud-in-k8s](https://github.com/ricofehr/cloud-in-k8s) serves cloud networks, disks and
+instances out of a Kubernetes cluster. Its chart runs anywhere with its backends off; to turn
+them on, the cluster must offer a second pod network and a virtual machine runtime.
+`--cloud-in-k8s` (`global_cloud_in_k8s_enabled`) installs them. It is off by default, and a
+cluster deployed without it is untouched, its CNI configuration included.
+
+| Step | Tag | What it does |
+|------|-----|--------------|
+| Shared CNI directory | `cni` | Cilium no longer owns `/etc/cni/net.d` alone (`cni.exclusive=false`), so other plugins can write there. Its agents restart once, node by node; nothing else in its configuration changes |
+| Kube-OVN | `kubeovn` | Installed in non-primary mode: the cluster's own CNI keeps the pod network, Kube-OVN only serves pods that ask for one of its networks. Also enables its VPC NAT gateways |
+| Multus | `multus` | Becomes the first CNI plugin the container runtime calls for every new pod, and hands the pod network to the primary CNI. Optionally creates the external network of the NAT gateways |
+| CDI and KubeVirt | `virtualization` | Disk image imports and virtual machines, KubeVirt with the `DeclarativeHotplugVolumes` feature gate |
+| Argo CD project | `gitops` | Admits the `cloud-in-k8s` namespace, see [What the root project is allowed to do](#what-the-root-project-is-allowed-to-do) |
+
+The chart itself is not deployed here: that is the ai-factory repository's job.
+
+What to know before turning it on:
+
+- **The flag is permanent.** Once a cluster has Multus, every later run must carry
+  `--cloud-in-k8s`, so put it in whatever wrapper you deploy with. Without it Cilium would
+  take the CNI directory back and rename the Multus and Kube-OVN configurations away, so
+  the `cni` role refuses to run that way while Multus is deployed. A run limited to
+  `gitops` is not refused: without the flag it drops the `cloud-in-k8s` destination until
+  the next run with it.
+- **Tested next to Cilium only**, in VXLAN tunnel mode with kube-proxy. The roles do not
+  check the CNI plugin, and Kube-OVN's configuration is named to sort after Calico's and
+  Flannel's as well, but neither pairing was tried. Kube-OVN brings its own interface
+  (`ovn0`), routes and iptables rules to every node: check the primary CNI after installing it.
+- **Kube-OVN reserves two ranges** on every node, `10.16.0.0/16` for its default subnet and
+  `100.64.0.0/16` to join the nodes to it. If either is a network your nodes must reach, move
+  it with `kube_ovn_pods_cidr`, `kube_ovn_pods_gateway` and `kube_ovn_join_cidr` before the
+  first install.
+- **OVN's central databases run on the managers** (labelled `kube-ovn/role=master`), one
+  replica each, with the chart's default requests. Size the managers for it.
+- **Multus is on the path of every new pod.** While its daemon is down on a node, pods
+  scheduled there wait. Its memory limit is raised from the upstream 50Mi to 512Mi for that
+  reason.
+- **Project networks are closed to other pods**, by an admission policy the `multus` step
+  installs before Multus itself, `cloud-in-k8s-networks`. Outside the platform's `cloud-*`
+  namespaces, a pod may name Multus attachments of its own namespace only, by bare name (none
+  at all in `kube-system`); it may not replace its default network, nor set the Kube-OVN
+  annotations that pick its firewalling, subnet or address (`port_security`,
+  `security_groups`, `logical_switch`, `ip_address`, `mac_address`, `ip_pool`). Kube-OVN's own NAT gateway pods
+  (`vpc-nat-gw-*`) are let through. On a cluster **without** an external network, Multus
+  also runs with namespace isolation. Not with one: a NAT gateway attaches to a project's
+  network from `kube-system`, which isolation refuses. Adding an external network later
+  turns isolation off and restarts the Multus daemons, at the next `multus` run. After a
+  change to the policy, `ansible/roles/multus/tests/networks-policy/run.sh` (needs `go`)
+  evaluates it off-cluster against the pods of its `cases.yaml`.
+- **Virtual machines need hardware virtualisation on the workers** (`/dev/kvm`; nested
+  virtualisation when the workers are virtual machines themselves: the libvirt path passes
+  the host CPU through, and the hypervisor's KVM module must have nesting enabled). The role
+  does not fall back to emulation: it fails when no node offers `devices.kubevirt.io/kvm`.
+- **No volume snapshots.** The cluster has no VolumeSnapshot CRDs, so CDI clones volumes by
+  copying them. That is slower, not a failure.
+- The Kube-OVN chart archive and the Multus, CDI and KubeVirt manifests are fetched at
+  deploy time, each used only when it matches a checksum pinned in its role. The images
+  they name are pinned by tag, as upstream publishes them.
+
+### The external network of the NAT gateways
+
+A Cloud NAT of the platform is a Kube-OVN NAT gateway: a pod with a second interface on a
+network outside the cluster, where it holds the public address of the NAT. That network is
+yours, so nothing about it is in this repository. Describe it with three flags, all of them
+or none (without them no external network is created):
+
+- `--nat-external-cidr` and `--nat-external-gateway`: the network the nodes themselves are
+  on, and its router. The gateways reach it through the nodes' interface, so it cannot be
+  any other network: give the node network's own CIDR, not a range routed elsewhere. The
+  script refuses a CIDR that does not contain the control-plane address and every node.
+- `--nat-external-exclude-ips`: every address of that network that is **not** for NAT
+  gateways, as comma-separated addresses or `first..last` ranges. Kube-OVN hands out
+  whatever is left, to anything asking, so exclude all that is in use or served by DHCP:
+  the nodes, the control-plane address, the router, every other host and the DHCP pool.
+  What remains is the slice for NAT gateways.
+
+```bash
+# 192.0.2.200 to 192.0.2.254 go to NAT gateways
+--nat-external-cidr 192.0.2.0/24 --nat-external-gateway 192.0.2.1 \
+--nat-external-exclude-ips 192.0.2.1..192.0.2.199
+```
+
+The gateways attach through macvlan on the nodes' interface, so each one shows a MAC address
+of its own on that network. A plain Linux bridge on the hypervisor lets them through; a
+switch or a virtual network that filters MAC addresses per port silently drops their traffic.
+The resulting NetworkAttachmentDefinition and Subnet are both named
+`ovn-vpc-external-network`, the value to give the chart as `networkBackend.externalSubnet`.
+
+### Applying it to a live cluster
+
+No step restarts a running pod, but the first one restarts the Cilium agents and the third
+changes how every new pod gets its network. Apply one tag at a time and check before going
+on. Every run carries `--cloud-in-k8s` and, if you use them, the `--nat-external-*` flags:
+
+```bash
+./deploy-to-libvirt … --cloud-in-k8s --ansible-tags cni
+```
+
+The check used after each step, a throwaway pod that must get an address from the pod CIDR,
+resolve a name and reach a Service:
+
+```bash
+kubectl run net-check --rm -it --restart=Never --image=busybox:1.37 -- \
+  sh -c 'ip -4 addr show eth0 && nslookup kubernetes.default.svc.cluster.local \
+         && nc -zv -w 3 kubernetes.default.svc.cluster.local 443'
+```
+
+1. **`cni`**
+   ```bash
+   kubectl -n kube-cilium get configmap cilium-config -o jsonpath='{.data.cni-exclusive}'   # false
+   kubectl -n kube-cilium get daemonset cilium \
+     -o jsonpath='{.spec.template.metadata.annotations.yakir\.io/cni-exclusive}'             # false: the agents were restarted with it
+   kubectl -n kube-cilium rollout status daemonset/cilium
+   kubectl -n kube-cilium exec daemonset/cilium -- cilium-dbg status --brief                # OK
+   ```
+   Then the pod check, and every Argo CD application `Healthy`
+   (`kubectl -n kube-gitops get applications`).
+2. **`kubeovn`**
+   ```bash
+   kubectl -n kube-system get pods -l app.kubernetes.io/part-of=kube-ovn -o wide            # all Ready
+   kubectl get subnets.kubeovn.io                                                           # ovn-default, join
+   ls /etc/cni/net.d                # on a node: 05-cilium.conflist before 90-kube-ovn.conflist
+   ```
+   Then the three checks of step 1 again. Until Multus is installed the container runtime
+   never selects Kube-OVN's file, so pod creation cannot be affected yet; what to watch is
+   Cilium's own health and traffic between existing pods.
+3. **`multus`**
+   ```bash
+   kubectl -n kube-system rollout status daemonset/kube-multus-ds
+   ls /etc/cni/net.d                # on a node: 00-multus.conf first
+   kubectl get network-attachment-definitions -A; kubectl get subnets.kubeovn.io            # if requested
+   kubectl get validatingadmissionpolicy cloud-in-k8s-networks -o jsonpath='{.status.typeChecking}'   # no warning
+   kubectl run policy-check --dry-run=server --image=busybox:1.37 \
+     --annotations=k8s.v1.cni.cncf.io/networks=cloud-x/anything                              # denied
+   ```
+   The policy sees every new pod outside the platform's namespaces: the pod check below is
+   also the proof it lets ordinary pods through.
+   Then the pod check: the pod now comes up through Multus, and
+   `kubectl get pod <name> -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}'`
+   names the primary CNI's network as its default. Step 1's checks again.
+4. **`virtualization`**
+   ```bash
+   kubectl get cdi cdi; kubectl -n kubevirt get kubevirt kubevirt                           # Deployed
+   kubectl get nodes -o custom-columns='NODE:.metadata.name,KVM:.status.allocatable.devices\.kubevirt\.io/kvm'
+   ```
+5. **`gitops`**
+   ```bash
+   kubectl -n kube-gitops get appproject ai-factory -o jsonpath='{.spec.destinations[*].namespace}'
+   kubectl -n kube-gitops get appproject ai-factory -o jsonpath='{.spec.sourceRepos}'       # both repositories
+   kubectl get namespace cloud-in-k8s --show-labels                                         # enforce=baseline
+   ```
+
+### Reverting
+
+In reverse order, each step on its own. Remove the platform's chart and its `cloud-*`
+namespaces first.
+
+- **`gitops`**: run the tag again without `--cloud-in-k8s`, then delete the `cloud-in-k8s`
+  namespace, which the role created and does not remove.
+- **`virtualization`**: delete the resources, let the operators finish, then delete the
+  operators with the release manifests the role applied:
+  ```bash
+  kubectl -n kubevirt delete kubevirt kubevirt --wait
+  kubectl delete -f https://github.com/kubevirt/kubevirt/releases/download/v1.10.0/kubevirt-operator.yaml
+  kubectl delete cdi cdi --wait
+  kubectl delete -f https://github.com/kubevirt/containerized-data-importer/releases/download/v1.67.0/cdi-operator.yaml
+  ```
+- **`multus`**:
+  ```bash
+  kubectl delete subnets.kubeovn.io ovn-vpc-external-network
+  kubectl -n kube-system delete network-attachment-definitions ovn-vpc-external-network
+  kubectl delete -f https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/v4.3.2/deployments/multus-daemonset-thick.yml
+  kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy cloud-in-k8s-networks
+  ```
+  Deleting the binding alone disarms the policy in a hurry.
+  Then make sure `/etc/cni/net.d/00-multus.conf` is gone from every node, and remove it
+  where it is not: as long as it is there the container runtime calls a plugin that no
+  longer answers.
+- **`kubeovn`**: Kube-OVN's own uninstall procedure, with the file name this install uses.
+  ```bash
+  helm -n kube-system uninstall kube-ovn
+  kubectl label nodes --all kube-ovn/role-
+  # on every node
+  rm -rf /var/run/openvswitch /var/run/ovn /etc/origin/openvswitch /etc/origin/ovn \
+         /etc/cni/net.d/90-kube-ovn.conflist /var/log/openvswitch /var/log/ovn /var/log/kube-ovn
+  ```
+  Kube-OVN recommends rebooting each node afterwards, to clear its interface and its
+  iptables and ipset rules: drain and reboot them one at a time.
+- **`cni`**: only once Multus and Kube-OVN are gone, run the tag without `--cloud-in-k8s`
+  (it is refused while the Multus daemon is still there). Cilium takes the CNI directory
+  back and its agents restart once more.
 
 ## TODO
 

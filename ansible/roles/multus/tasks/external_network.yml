@@ -1,0 +1,40 @@
+---
+
+# No IPAM on the attachment: a NAT gateway takes no address of its own on the
+# external network, only the ones Kube-OVN allocates from the subnet below.
+- name: Attach NAT gateways to the external network through the nodes' interface
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: k8s.cni.cncf.io/v1
+      kind: NetworkAttachmentDefinition
+      metadata:
+        name: "{{ multus_external_network }}"
+        namespace: "{{ multus_namespace }}"
+      spec:
+        config: "{{ multus_external_attachment | to_json }}"
+  vars:
+    multus_external_attachment:
+      cniVersion: "0.3.1"
+      type: macvlan
+      master: "{{ multus_external_interface }}"
+      mode: bridge
+  when: multus_external_cidr != ''
+
+- name: Declare the external addresses Kube-OVN may give to NAT gateways
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: kubeovn.io/v1
+      kind: Subnet
+      metadata:
+        name: "{{ multus_external_network }}"
+      spec:
+        protocol: IPv4
+        provider: "{{ multus_external_network }}.{{ multus_namespace }}"
+        cidrBlock: "{{ multus_external_cidr }}"
+        gateway: "{{ multus_external_gateway }}"
+        excludeIps: "{{ multus_external_exclude_ips.split(',') | map('trim') | select | list }}"
+  when: multus_external_cidr != ''
+
+...

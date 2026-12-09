@@ -11,7 +11,9 @@ metadata:
 spec:
   description: The ai-factory application layer
   sourceRepos:
-    - {{ gitops_repo_url }}
+{% for repo in gitops_project_source_repos %}
+    - {{ repo }}
+{% endfor %}
   destinations:
 {% for namespace in gitops_project_destinations %}
     - server: https://kubernetes.default.svc

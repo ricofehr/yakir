@@ -1,0 +1,153 @@
+# Pods the cloud-in-k8s networks admission policy is evaluated against.
+# expect: skip (a match condition exempts it), allow, or deny.
+- name: plain pod
+  namespace: prod-hello
+  pod: web-1
+  expect: allow
+- name: pod with only a generateName
+  namespace: ai-llm
+  expect: allow
+- name: own attachment by bare name
+  namespace: prod-hello
+  pod: web-1
+  annotations: {k8s.v1.cni.cncf.io/networks: mynet}
+  expect: allow
+- name: bare names with an interface, spaces
+  namespace: prod-hello
+  pod: web-1
+  annotations: {k8s.v1.cni.cncf.io/networks: " mynet@eth1 , other.net "}
+  expect: allow
+- name: attachment of an unrelated namespace
+  namespace: prod-hello
+  pod: web-1
+  annotations: {k8s.v1.cni.cncf.io/networks: default/mynet}
+  expect: deny
+- name: project network
+  namespace: prod-hello
+  pod: web-1
+  annotations: {k8s.v1.cni.cncf.io/networks: cloud-x/subnet-a}
+  expect: deny
+- name: project network as second item
+  namespace: ai-llm
+  pod: p
+  annotations: {k8s.v1.cni.cncf.io/networks: "mynet, cloud-x/subnet-a@net1"}
+  expect: deny
+- name: external network
+  namespace: ai-llm
+  pod: p
+  annotations: {k8s.v1.cni.cncf.io/networks: kube-system/ovn-vpc-external-network}
+  expect: deny
+- name: external network, space before the slash
+  namespace: ai-llm
+  pod: p
+  annotations: {k8s.v1.cni.cncf.io/networks: kube-system /ovn-vpc-external-network}
+  expect: deny
+- name: JSON form
+  namespace: prod-hello
+  pod: p
+  annotations: {k8s.v1.cni.cncf.io/networks: '[{"name":"a","namespace":"cloud-x"}]'}
+  expect: deny
+- name: JSON form, capitalised key
+  namespace: prod-hello
+  pod: p
+  annotations: {k8s.v1.cni.cncf.io/networks: '[{"name":"a","Namespace":"cloud-x"}]'}
+  expect: deny
+- name: JSON form, upper-case key
+  namespace: prod-hello
+  pod: p
+  annotations: {k8s.v1.cni.cncf.io/networks: '[{"name":"a","NAMESPACE":"kube-system"}]'}
+  expect: deny
+- name: JSON form, escaped value
+  namespace: prod-hello
+  pod: p
+  annotations: {k8s.v1.cni.cncf.io/networks: '[{"name":"a","namespace":"\u0063loud-x"}]'}
+  expect: deny
+- name: JSON form, escaped key
+  namespace: prod-hello
+  pod: p
+  annotations: {k8s.v1.cni.cncf.io/networks: '[{"name":"a","n\u0061mespace":"cloud-x"}]'}
+  expect: deny
+- name: JSON form without a namespace
+  namespace: prod-hello
+  pod: p
+  annotations: {k8s.v1.cni.cncf.io/networks: '[{"name":"a"}]'}
+  expect: deny
+- name: default network by bare name, resolved in kube-system
+  namespace: prod-hello
+  pod: p
+  annotations: {v1.multus-cni.io/default-network: ovn-vpc-external-network}
+  expect: deny
+- name: default network in JSON form
+  namespace: prod-hello
+  pod: p
+  annotations: {v1.multus-cni.io/default-network: '[{"name":"ovn-vpc-external-network"}]'}
+  expect: deny
+- name: security groups
+  namespace: ai-llm
+  pod: p
+  annotations: {a.cloud-x.ovn.kubernetes.io/security_groups: sg}
+  expect: deny
+- name: port security
+  namespace: ai-llm
+  pod: p
+  annotations: {a.cloud-x.ovn.kubernetes.io/port_security: "true"}
+  expect: deny
+- name: logical switch
+  namespace: ai-llm
+  pod: p
+  annotations: {ovn-nad.default.ovn.kubernetes.io/logical_switch: cloud-x-subnet-a}
+  expect: deny
+- name: fixed address
+  namespace: ai-llm
+  pod: p
+  annotations: {ovn.kubernetes.io/ip_address: 192.0.2.10}
+  expect: deny
+- name: fixed MAC address
+  namespace: ai-llm
+  pod: p
+  annotations: {ovn.kubernetes.io/mac_address: "00:00:5e:00:53:01"}
+  expect: deny
+- name: address pool
+  namespace: ai-llm
+  pod: p
+  annotations: {ovn.kubernetes.io/ip_pool: 192.0.2.10}
+  expect: deny
+- name: unrelated annotations
+  namespace: ai-llm
+  pod: p
+  annotations: {example.io/port_security_note: x, a: cloud-x/y}
+  expect: allow
+- name: platform pod
+  namespace: cloud-x
+  pod: virt-launcher-a
+  annotations:
+    k8s.v1.cni.cncf.io/networks: cloud-x/subnet-a
+    a.cloud-x.ovn.kubernetes.io/security_groups: sg
+  expect: skip
+- name: platform's own namespace
+  namespace: cloud-in-k8s
+  pod: gateway-1
+  expect: skip
+- name: NAT gateway
+  namespace: kube-system
+  pod: vpc-nat-gw-r1-0
+  annotations: {k8s.v1.cni.cncf.io/networks: "kube-system/ovn-vpc-external-network, cloud-x/subnet-a"}
+  expect: skip
+- name: other kube-system pod naming a project network
+  namespace: kube-system
+  pod: coredns-1
+  annotations: {k8s.v1.cni.cncf.io/networks: cloud-x/subnet-a}
+  expect: deny
+- name: other kube-system pod naming the external network by bare name
+  namespace: kube-system
+  pod: coredns-1
+  annotations: {k8s.v1.cni.cncf.io/networks: ovn-vpc-external-network}
+  expect: deny
+- name: kube-system pod without a name yet
+  namespace: kube-system
+  annotations: {k8s.v1.cni.cncf.io/networks: cloud-x/subnet-a}
+  expect: deny
+- name: plain kube-system pod
+  namespace: kube-system
+  pod: kube-ovn-cni-abc
+  expect: allow

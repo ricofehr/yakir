@@ -1,0 +1,6 @@
+---
+
+virtualization_cdi_version: "{{ global_cdi_version }}"
+virtualization_kubevirt_version: "{{ global_kubevirt_version }}"
+
+...

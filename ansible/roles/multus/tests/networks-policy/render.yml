@@ -1,0 +1,17 @@
+---
+# Renders the networks admission policy with the role's own variables, for
+# check.go to evaluate. Run through run.sh, which passes the destination.
+- name: Render the cloud-in-k8s networks admission policy
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../defaults/main.yml
+    - ../../vars/main.yml
+  tasks:
+    - name: Render the policy to the given file
+      ansible.builtin.template:
+        src: "{{ playbook_dir | dirname | dirname }}/templates/networks-policy.yml.j2"
+        dest: "{{ networks_policy_dest }}"
+        mode: "0600"
+
+...

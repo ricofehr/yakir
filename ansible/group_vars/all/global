@@ -30,6 +30,10 @@ global_cnpg_version: "0.29.0"
 global_tempo_version: "3.2.1"
 global_otel_collector_version: "0.178.1"
 global_otel_operator_version: "0.128.0"
+global_kube_ovn_version: "v1.17.2"
+global_multus_version: "v4.3.2"
+global_cdi_version: "v1.67.0"
+global_kubevirt_version: "v1.10.0"
 
 global_linux_arch: "amd64"
 global_managers_group_name: "managers"
@@ -64,5 +68,12 @@ global_man01_ip: "{{ global_k8s_managers[0]['ip'] }}"
 global_tracing_enabled: "{{ global_cluster_sizing == 'large' }}"
 global_tracing_namespace: "kube-tracing"
 global_otlp_grpc_endpoint: "otel-collector.{{ global_tracing_namespace }}.svc.cluster.local:4317"
+
+# cloud-in-k8s prerequisites: one switch for everything that platform needs from
+# the cluster to serve networks, disks and instances - a primary CNI that shares
+# the CNI directory, Kube-OVN behind Multus, CDI and KubeVirt. Off by default:
+# without it none of those is installed and the CNI is configured as before.
+# Once on for a cluster, keep it on for every later run (see the README).
+global_cloud_in_k8s_enabled: false
 
 ...

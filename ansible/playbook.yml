@@ -75,6 +75,17 @@
     - role: backup
       tags: ["cluster", "backup"]
       when: backup_s3_accesskey_secret != ""
+    # The three below are the cloud-in-k8s prerequisites, in the order they
+    # depend on each other. Each has its own tag, for a live cluster.
+    - role: kube_ovn
+      tags: ["cluster", "kubeovn"]
+      when: global_cloud_in_k8s_enabled | bool
+    - role: multus
+      tags: ["cluster", "multus"]
+      when: global_cloud_in_k8s_enabled | bool
+    - role: virtualization
+      tags: ["cluster", "virtualization"]
+      when: global_cloud_in_k8s_enabled | bool
     - role: bench
       tags: ["cluster", "bench"]
     - role: gitops

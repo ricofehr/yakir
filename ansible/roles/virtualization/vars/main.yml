@@ -1,0 +1,24 @@
+---
+
+virtualization_cdi_release: "https://github.com/kubevirt/containerized-data-importer/releases/download/{{ virtualization_cdi_version }}"
+virtualization_kubevirt_release: "https://github.com/kubevirt/kubevirt/releases/download/{{ virtualization_kubevirt_version }}"
+
+# Release assets can be replaced after the fact: a manifest is applied only when
+# it is the one this role was written against. Bump the checksums with the versions.
+virtualization_manifests:
+  cdi_operator:
+    url: "{{ virtualization_cdi_release }}/cdi-operator.yaml"
+    sha256: "9f21aa1a6fca9fa4f4aa57f41e5c762f039bd65645206fbc20f691ff23ae8703"
+  cdi_cr:
+    url: "{{ virtualization_cdi_release }}/cdi-cr.yaml"
+    sha256: "a497f90de608c1df26f9ee4095289373f17132d74a2042ca03e00c17c964f8a7"
+  kubevirt_operator:
+    url: "{{ virtualization_kubevirt_release }}/kubevirt-operator.yaml"
+    sha256: "ad36ebf8aab206c538e1746e9ac295cb7ac473489dc27b99a6225a17915e9bf2"
+  kubevirt_cr:
+    url: "{{ virtualization_kubevirt_release }}/kubevirt-cr.yaml"
+    sha256: "43106136dbce3312bdbfdeae612aacafc6c12da518d233f90645b4685d84a2af"
+
+virtualization_kubevirt_namespace: "kubevirt"
+
+...

@@ -1,0 +1,16 @@
+---
+
+multus_version: "v4.3.2"
+
+# The external network NAT gateways take their public addresses from: the
+# network the nodes are on. Created only when described, by all four values;
+# every one is the site's own, none has a default.
+multus_external_cidr: ""
+multus_external_gateway: ""
+# Comma-separated addresses or first..last ranges Kube-OVN must not hand out:
+# everything of the CIDR in use outside the cluster. The rest goes to NAT gateways.
+multus_external_exclude_ips: ""
+# The nodes' interface on that network, the parent of the macvlan attachment.
+multus_external_interface: ""
+
+...
