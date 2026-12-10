@@ -7,9 +7,13 @@ kube_ovn_k8s_managers: []
 # Ranges Kube-OVN reserves on every node, for its default subnet and for the
 # network joining the nodes to it. Pods attached to no Kube-OVN network never
 # get an address from them, but the nodes route them: move them when they
-# collide with a network the nodes must reach.
-kube_ovn_pods_cidr: "10.16.0.0/16"
-kube_ovn_pods_gateway: "10.16.0.1"
+# collide with a network the nodes must reach. Both sit in the shared address
+# space of RFC 6598 (also used by carrier-grade NAT and overlay VPNs), out of
+# 10.0.0.0/8: the chart's own default subnet, 10.16.0.0/16, lies inside the
+# pool Cilium allocates pods from as this repo deploys it (its cluster-pool
+# default, 10.0.0.0/8).
+kube_ovn_pods_cidr: "100.65.0.0/16"
+kube_ovn_pods_gateway: "100.65.0.1"
 kube_ovn_join_cidr: "100.64.0.0/16"
 
 kube_ovn_install_timeout: "10m0s"
