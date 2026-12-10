@@ -724,10 +724,24 @@ What to know before turning it on:
   check the CNI plugin, and Kube-OVN's configuration is named to sort after Calico's and
   Flannel's as well, but neither pairing was tried. Kube-OVN brings its own interface
   (`ovn0`), routes and iptables rules to every node: check the primary CNI after installing it.
-- **Kube-OVN reserves two ranges** on every node, `10.16.0.0/16` for its default subnet and
-  `100.64.0.0/16` to join the nodes to it. If either is a network your nodes must reach, move
-  it with `kube_ovn_pods_cidr`, `kube_ovn_pods_gateway` and `kube_ovn_join_cidr` before the
-  first install.
+- **Kube-OVN reserves two ranges** on every node, `100.65.0.0/16` for its default subnet and
+  `100.64.0.0/16` to join the nodes to it. They are moved off the chart's default subnet,
+  `10.16.0.0/16`, which lies inside the pool Cilium allocates pods from here (see below). Both
+  are RFC 6598 shared address space, which carrier-grade NAT and overlay VPNs (Tailscale and
+  the like) also use. If either is a network your nodes must reach, move it with
+  `kube_ovn_pods_cidr`, `kube_ovn_pods_gateway` and `kube_ovn_join_cidr` before the first
+  install.
+- **Pods are addressed from Cilium's pool, not from kubeadm's pod CIDR.** With `-c cilium`,
+  Cilium runs its `cluster-pool` IPAM on its default `10.0.0.0/8`, a `/24` per node, whatever
+  kubeadm's `podSubnet` (`10.244.0.0/16`) says; Calico and Flannel do use `10.244.0.0/16`.
+- **Reserve every range the nodes route** in the platform's `compute.reservedRanges`, or a
+  project subnet can be created over them: the pods' addresses, the service CIDR
+  (`10.96.0.0/12`), Kube-OVN's `kube_ovn_join_cidr` and `kube_ovn_pods_cidr`, and the node
+  network, which is also the NAT gateways' external network. With Cilium, reserve the slice
+  of its pool in use rather than the whole `10.0.0.0/8`: it hands out its `/24`s in order, so
+  `10.0.0.0/16` covers clusters of up to 256 nodes, and the whole pool would overlap the
+  chart's default auto-mode range (`10.128.0.0/20`), which it refuses. With Calico or
+  Flannel, reserve `10.244.0.0/16`.
 - **OVN's central databases run on the managers** (labelled `kube-ovn/role=master`), one
   replica each, with the chart's default requests. Size the managers for it.
 - **Multus is on the path of every new pod.** While its daemon is down on a node, pods
@@ -794,8 +808,8 @@ on. Every run carries `--cloud-in-k8s` and, if you use them, the `--nat-external
 ./deploy-to-libvirt … --cloud-in-k8s --ansible-tags cni
 ```
 
-The check used after each step, a throwaway pod that must get an address from the pod CIDR,
-resolve a name and reach a Service:
+The check used after each step, a throwaway pod that must get an address from the primary
+CNI's pool (`10.0.x.y` with Cilium as deployed here), resolve a name and reach a Service:
 
 ```bash
 kubectl run net-check --rm -it --restart=Never --image=busybox:1.37 -- \
