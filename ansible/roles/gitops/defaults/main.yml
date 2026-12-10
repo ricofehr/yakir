@@ -46,7 +46,27 @@ gitops_app_namespaces:
 # application controller's rights, so a destination here is a namespace the
 # ai-factory repository can write every non-blacklisted kind into.
 gitops_project_namespaces: >-
-  {{ gitops_app_namespaces + [gitops_namespace, 'toolhive-system', gitops_build_namespace] }}
+  {{ gitops_app_namespaces + [gitops_namespace, 'toolhive-system', gitops_build_namespace]
+     + ([gitops_cloud_in_k8s_namespace] if gitops_cloud_in_k8s_enabled | bool else []) }}
+
+# Off by default: the namespace of the cloud-in-k8s platform, a destination only
+# on a cluster carrying its prerequisites. Every cluster-scoped kind its chart
+# creates is already in gitops_project_cluster_resources. The cloud-<project>
+# namespaces its controller creates at runtime are deliberately not admitted:
+# they are the platform's, outside Argo CD.
+gitops_cloud_in_k8s_enabled: false
+gitops_cloud_in_k8s_namespace: "cloud-in-k8s"
+# Its chart is sourced from its own repository, a second source of the project
+# on such a cluster. Argo CD compares the url as a plain string: keep it as the
+# Application writes it. Anything that chart renders is synced with the
+# application controller's rights, inside the project's destinations and
+# cluster-resource whitelist: write access to that repository is as sensitive
+# as write access to the ai-factory one. The version is pinned in ai-factory,
+# by the Application's targetRevision.
+gitops_cloud_in_k8s_repo_url: "https://github.com/ricofehr/cloud-in-k8s.git"
+gitops_project_source_repos: >-
+  {{ [gitops_repo_url]
+     + ([gitops_cloud_in_k8s_repo_url] if gitops_cloud_in_k8s_enabled | bool else []) }}
 
 # Application workload namespaces where NextSRE deploys read-only RBAC roles.
 # Permitted as destinations in the root AppProject, but excluded from

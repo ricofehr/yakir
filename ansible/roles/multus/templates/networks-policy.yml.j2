@@ -1,0 +1,73 @@
+# Multus hands a pod any attachment it names, and Kube-OVN firewalls a pod only
+# through the annotations it carries. Namespace isolation cannot close that on a
+# cluster with Cloud NAT (a NAT gateway attaches across namespaces), so this
+# policy does: only the platform's own namespaces, and Kube-OVN's NAT gateways,
+# may name an attachment of a project or of Kube-OVN's namespace, replace a
+# pod's default network, or set the Kube-OVN annotations that pick a pod's
+# subnet, address or security groups.
+{% set prefix = multus_platform_namespace_prefix %}
+{% set kube_ovn = multus_namespace %}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ multus_networks_policy }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: outside-the-platform-namespaces
+      expression: >-
+        !request.namespace.startsWith("{{ prefix }}")
+    # A StatefulSet names its pods, so the name is known at admission.
+    - name: not-a-nat-gateway
+      expression: >-
+        !(request.namespace == "{{ kube_ovn }}"
+          && object.metadata.?name.orValue("").startsWith("{{ multus_nat_gateway_pod_prefix }}"))
+  variables:
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: networks
+      expression: >-
+        "k8s.v1.cni.cncf.io/networks" in variables.annotations
+        ? variables.annotations["k8s.v1.cni.cncf.io/networks"] : ""
+  validations:
+    # Resolved in Multus' own namespace when no namespace is given: it could
+    # make the external network a pod's only network. Nothing outside the
+    # platform needs to replace the primary CNI.
+    - expression: >-
+        !("v1.multus-cni.io/default-network" in variables.annotations)
+      message: >-
+        Only pods of the {{ prefix }}* namespaces may replace their default network.
+    # Outside the platform a pod may only name attachments of its own namespace,
+    # by bare name. Anything else is refused rather than parsed: Multus also
+    # takes "namespace/name" items and a JSON list whose decoder matches keys
+    # in any case and decodes escapes, which no pattern can follow. In
+    # Kube-OVN's namespace a bare name already means its networks, the external
+    # one included, so there the annotation is refused outright.
+    - expression: >-
+        variables.networks == ""
+        || (request.namespace != "{{ kube_ovn }}"
+            && variables.networks.matches('^ *{{ multus_attachment_name_pattern }} *(, *{{ multus_attachment_name_pattern }} *)*$'))
+      message: >-
+        Outside the {{ prefix }}* namespaces a pod may only name attachments of
+        its own namespace, as a comma separated list of bare names, and none in
+        {{ kube_ovn }}.
+    - expression: >-
+        !variables.annotations.exists(k, {{ multus_kube_ovn_guarded_annotations
+          | map('regex_replace', '^(.*)$', 'k.endsWith("ovn.kubernetes.io/\\1")') | join(' || ') }})
+      message: >-
+        Only pods of the {{ prefix }}* namespaces may set Kube-OVN's
+        {{ multus_kube_ovn_guarded_annotations | join(', ') }} annotations.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ multus_networks_policy }}
+spec:
+  policyName: {{ multus_networks_policy }}
+  validationActions: ["Deny"]

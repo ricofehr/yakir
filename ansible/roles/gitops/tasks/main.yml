@@ -111,6 +111,22 @@
         name: "{{ item }}"
   loop: "{{ gitops_app_namespaces }}"
 
+# Argo CD would create it with no Pod Security level at all, and the cluster
+# sets no default: it is created here, held to baseline like the others.
+- name: Create the cloud-in-k8s platform's namespace at Pod Security baseline
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        labels:
+          kubernetes.io/metadata.name: "{{ gitops_cloud_in_k8s_namespace }}"
+          name: "{{ gitops_cloud_in_k8s_namespace }}"
+          pod-security.kubernetes.io/enforce: baseline
+        name: "{{ gitops_cloud_in_k8s_namespace }}"
+  when: gitops_cloud_in_k8s_enabled | bool
+
 - name: Create the factory's build namespace at Pod Security privileged
   kubernetes.core.k8s:
     state: present

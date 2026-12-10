@@ -1,0 +1,5 @@
+---
+
+multus_version: "{{ global_multus_version }}"
+
+...

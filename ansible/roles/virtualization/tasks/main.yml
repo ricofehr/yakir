@@ -1,0 +1,112 @@
+---
+
+- name: Fetch the CDI and KubeVirt manifests of the pinned releases
+  ansible.builtin.uri:
+    url: "{{ item.value.url }}"
+    return_content: true
+  loop: "{{ virtualization_manifests | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: virtualization_fetched
+
+- name: Refuse a CDI or KubeVirt manifest that is not the pinned one
+  ansible.builtin.assert:
+    that: item.content | hash('sha256') == item.item.value.sha256
+    quiet: true
+    fail_msg: >-
+      {{ item.item.value.url }} does not match its pinned checksum: the release
+      asset changed. Review it, then update virtualization_manifests. Nothing
+      was applied.
+  loop: "{{ virtualization_fetched.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+
+- name: Index the verified manifests by name
+  ansible.builtin.set_fact:
+    virtualization_manifest: >-
+      {{ dict(virtualization_fetched.results | map(attribute='item.key')
+              | zip(virtualization_fetched.results | map(attribute='content'))) }}
+
+- name: Deploy the CDI operator
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ virtualization_manifest.cdi_operator | from_yaml_all | select | list }}"
+
+# A definition is served a moment after it is created: the resource of its kind
+# is applied only once the API server has established it.
+- name: Wait for the API server to serve the CDI kind
+  ansible.builtin.command: >-
+    kubectl wait customresourcedefinition cdis.cdi.kubevirt.io
+    --for=condition=Established --timeout=120s
+  changed_when: false
+
+- name: Ask the CDI operator to install CDI
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ virtualization_manifest.cdi_cr | from_yaml }}"
+
+# KubeVirt's own definition is too large for the annotation a client-side apply keeps.
+- name: Deploy the KubeVirt operator
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    server_side_apply:
+      field_manager: yakir
+      force_conflicts: true
+    definition: "{{ virtualization_manifest.kubevirt_operator | from_yaml_all | select | list }}"
+
+- name: Wait for the API server to serve the KubeVirt kind
+  ansible.builtin.command: >-
+    kubectl wait customresourcedefinition kubevirts.kubevirt.io
+    --for=condition=Established --timeout=120s
+  changed_when: false
+
+# The feature gates are merged into the upstream resource before it is applied,
+# not patched in afterwards: a replay never leaves the cluster without them.
+# No useEmulation: guests run on the nodes' hardware virtualisation only.
+- name: Ask the KubeVirt operator to install KubeVirt
+  kubernetes.core.k8s:
+    state: present
+    definition: >-
+      {{ virtualization_manifest.kubevirt_cr | from_yaml
+         | combine(virtualization_kubevirt_configuration, recursive=true) }}
+  vars:
+    virtualization_kubevirt_configuration:
+      spec:
+        configuration:
+          developerConfiguration:
+            featureGates: "{{ virtualization_kubevirt_feature_gates }}"
+
+- name: Wait for CDI to be available
+  ansible.builtin.command: >-
+    kubectl wait cdi cdi --for=condition=Available --timeout=600s
+  changed_when: false
+
+- name: Wait for KubeVirt to be available
+  ansible.builtin.command: >-
+    kubectl wait kubevirt kubevirt --namespace={{ virtualization_kubevirt_namespace }}
+    --for=condition=Available --timeout=900s
+  changed_when: false
+
+# virt-handler registers the device a moment after KubeVirt reports available.
+- name: Count the KVM devices each node offers to KubeVirt
+  ansible.builtin.command: >-
+    kubectl get nodes
+    --output=jsonpath='{range .items[*]}{.status.allocatable.devices\.kubevirt\.io/kvm}{"\n"}{end}'
+  register: virtualization_kvm_devices
+  until: virtualization_kvm_devices.stdout_lines | map('int') | select('gt', 0) | list | length > 0
+  retries: 30
+  delay: 10
+  failed_when: false
+  changed_when: false
+
+- name: Refuse a cluster where no node can run a virtual machine
+  ansible.builtin.assert:
+    that: virtualization_kvm_devices.stdout_lines | map('int') | select('gt', 0) | list | length > 0
+    fail_msg: >-
+      KubeVirt is available but no node offers devices.kubevirt.io/kvm: the
+      workers have no /dev/kvm. Enable hardware virtualisation on them (nested
+      virtualisation when they are virtual machines themselves); this role does
+      not fall back to emulation.
+
+...

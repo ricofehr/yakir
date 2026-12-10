@@ -1,0 +1,88 @@
+---
+
+# Checked first: a typo here must not be found after Multus went in. All four
+# values or none: an excluded range or an interface without a network is a
+# mistake, and a network without excluded ranges hands out every address of it.
+- name: Refuse an incomplete external network
+  ansible.builtin.assert:
+    that: multus_external_missing | length in [0, multus_external_values | length]
+    fail_msg: >-
+      The external network is described by {{ multus_external_values.keys() | join(', ') }}
+      together, and {{ multus_external_missing | join(', ') }}
+      {{ 'is' if multus_external_missing | length == 1 else 'are' }} empty.
+      Nothing was created.
+  vars:
+    multus_external_values:
+      multus_external_cidr: "{{ multus_external_cidr }}"
+      multus_external_gateway: "{{ multus_external_gateway }}"
+      multus_external_exclude_ips: "{{ multus_external_exclude_ips }}"
+      multus_external_interface: "{{ multus_external_interface }}"
+    multus_external_missing: >-
+      {{ multus_external_values | dict2items | rejectattr('value') | map(attribute='key') | list }}
+
+# Before Multus: no window where a pod could name a project network unchecked.
+- name: Keep the platform's project networks to the platform's own pods
+  kubernetes.core.k8s:
+    state: present
+    template: networks-policy.yml.j2
+
+- name: Fetch the Multus manifest of the pinned release
+  ansible.builtin.uri:
+    url: "{{ multus_manifest_url }}"
+    return_content: true
+  register: multus_upstream_manifest
+
+- name: Refuse a Multus manifest that is not the pinned one
+  ansible.builtin.assert:
+    that: multus_upstream_manifest.content | hash('sha256') == multus_manifest_sha256
+    fail_msg: >-
+      {{ multus_manifest_url }} does not match its pinned checksum: the upstream
+      file changed. Review it, then update multus_manifest_sha256.
+
+- name: Pin the Multus image, raise its memory limit and, without Cloud NAT, isolate namespaces
+  vars:
+    multus_isolated: "{{ multus_external_cidr == '' }}"
+  ansible.builtin.set_fact:
+    multus_manifest: >-
+      {{ multus_upstream_manifest.content
+         | replace(multus_floating_image_tag, multus_image_tag)
+         | replace(multus_daemon_config_anchor,
+                   multus_daemon_config_anchor ~ (' ' ~ multus_namespace_isolation if multus_isolated | bool else ''))
+         | replace(multus_pod_template_anchor,
+                   multus_pod_template_annotated | format(multus_isolated | bool | string | lower))
+         | regex_replace(multus_memory_limit_pattern, '\1"' ~ multus_memory_limit ~ '"') }}
+
+- name: Refuse a Multus manifest one of the changes did not apply to
+  vars:
+    multus_isolated: "{{ multus_external_cidr == '' }}"
+  ansible.builtin.assert:
+    that:
+      - multus_floating_image_tag not in multus_manifest
+      - >-
+        ('multus-cni' ~ multus_image_tag) in multus_manifest
+      - >-
+        ('memory: "' ~ multus_memory_limit ~ '"') in multus_manifest
+      - (multus_namespace_isolation in multus_manifest) == (multus_isolated | bool)
+      - >-
+        (multus_isolation_annotation ~ ': "' ~ (multus_isolated | bool | string | lower) ~ '"') in multus_manifest
+    fail_msg: >-
+      The upstream Multus manifest no longer has the image tag, the memory
+      limit or the daemon configuration this role changes. Nothing was applied.
+
+# From here on Multus is the first CNI plugin the container runtime calls for
+# every new pod; it hands the pod network to the primary CNI.
+- name: Deploy the Multus daemon on every node
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ multus_manifest | from_yaml_all | select | list }}"
+
+- name: Wait for the Multus daemon on every node
+  ansible.builtin.command: >-
+    kubectl rollout status daemonset/kube-multus-ds
+    --namespace={{ multus_namespace }} --timeout=300s
+  changed_when: false
+
+- name: External network of the NAT gateways
+  ansible.builtin.import_tasks: external_network.yml
+
+...

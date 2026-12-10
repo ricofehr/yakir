@@ -1,0 +1,6 @@
+---
+
+kube_ovn_version: "{{ global_kube_ovn_version }}"
+kube_ovn_k8s_managers: "{{ global_k8s_managers }}"
+
+...

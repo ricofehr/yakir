@@ -1,0 +1,19 @@
+---
+
+kube_ovn_version: "v1.17.2"
+# The managers, as the sizing files list them: OVN's central databases run there.
+kube_ovn_k8s_managers: []
+
+# Ranges Kube-OVN reserves on every node, for its default subnet and for the
+# network joining the nodes to it. Pods attached to no Kube-OVN network never
+# get an address from them, but the nodes route them: move them when they
+# collide with a network the nodes must reach.
+kube_ovn_pods_cidr: "10.16.0.0/16"
+kube_ovn_pods_gateway: "10.16.0.1"
+kube_ovn_join_cidr: "100.64.0.0/16"
+
+kube_ovn_install_timeout: "10m0s"
+# Where the leader keeps the chart archive between runs.
+kube_ovn_chart_dir: "{{ ansible_facts['env']['HOME'] }}/.kube-ovn"
+
+...

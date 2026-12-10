@@ -1,0 +1,54 @@
+---
+
+# A tag can be moved: the manifest is applied only when it is the one this role
+# was written against. Bump the checksum with multus_version.
+multus_manifest_url: "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/{{ multus_version }}/deployments/multus-daemonset-thick.yml"
+multus_manifest_sha256: "5e25393b382931836b48a77a085c536b133d545dc2a1254702442ea4c0f2ed73"
+
+# The manifest of a release runs a floating image tag under a 50Mi memory limit,
+# which the daemon exceeds: it gets the image of its own release and more memory.
+multus_floating_image_tag: ":snapshot-thick"
+multus_image_tag: ":{{ multus_version }}-thick"
+multus_memory_limit_pattern: '(limits:\s+cpu: "100m"\s+memory: )"50Mi"'
+multus_memory_limit: "512Mi"
+
+# Off upstream: any pod can then name an attachment of another namespace. On, a
+# pod only gets the attachments of its own namespace (and of "default"). It is
+# turned on only without an external network, that is without Cloud NAT: a NAT
+# gateway pod runs in Kube-OVN's namespace and attaches to the subnetwork of a
+# project, a cross-namespace attachment isolation refuses (cloud-in-k8s,
+# docs/install.md, "Hardening"). The networks admission policy below guards
+# the attachments in both cases.
+multus_daemon_config_anchor: '"multusConfigFile": "auto",'
+multus_namespace_isolation: '"namespaceIsolation": true,'
+# The daemon reads its configuration once, at start: the isolation setting is
+# also written on the pod template, so that changing it rolls the daemons.
+multus_isolation_annotation: "yakir.io/namespace-isolation"
+multus_pod_template_anchor: "  template:\n    metadata:\n      labels:\n"
+multus_pod_template_annotated: "  template:\n    metadata:\n      annotations:\n        {{ multus_isolation_annotation }}: \"%s\"\n      labels:\n"
+
+# The networks admission policy tells the platform's pods by the prefix of its
+# namespaces (its own and the cloud-<project> ones), and Kube-OVN's NAT gateways
+# by their name, StatefulSet pods of Kube-OVN's namespace (multus_namespace).
+multus_networks_policy: "cloud-in-k8s-networks"
+multus_platform_namespace_prefix: "cloud-"
+multus_nat_gateway_pod_prefix: "vpc-nat-gw-"
+# The Kube-OVN pod annotations, any provider, the policy keeps to the platform:
+# the first two decide a pod's firewalling; the others pick its subnet and
+# address whatever attachment it came through.
+multus_kube_ovn_guarded_annotations:
+  - port_security
+  - security_groups
+  - logical_switch
+  - ip_address
+  - mac_address
+  - ip_pool
+# An attachment named by bare name, with an optional interface name.
+multus_attachment_name_pattern: "[a-z0-9]([-a-z0-9.]*[a-z0-9])?(@[A-Za-z0-9_.-]+)?"
+
+multus_namespace: "kube-system"
+# The name Kube-OVN looks for by default, and the one the cloud-in-k8s chart is
+# given as its external subnet.
+multus_external_network: "ovn-vpc-external-network"
+
+...
