@@ -89,20 +89,29 @@
   changed_when: false
 
 # virt-handler registers the device a moment after KubeVirt reports available.
-- name: Count the KVM devices each node offers to KubeVirt
+# Allocatable is a resource quantity ("1k" for a thousand slots), not an
+# integer: a node offers KVM when its value is a positive quantity. A kubectl
+# error is retried, and reported as such if it lasts, rather than blamed on
+# the hardware.
+- name: Wait for a node to offer KVM devices to KubeVirt
   ansible.builtin.command: >-
     kubectl get nodes
     --output=jsonpath='{range .items[*]}{.status.allocatable.devices\.kubevirt\.io/kvm}{"\n"}{end}'
   register: virtualization_kvm_devices
-  until: virtualization_kvm_devices.stdout_lines | map('int') | select('gt', 0) | list | length > 0
+  until: >-
+    virtualization_kvm_devices.rc == 0
+    and virtualization_kvm_devices.stdout_lines | map('trim')
+        | select('match', virtualization_kvm_quantity_pattern) | list | length > 0
   retries: 30
   delay: 10
-  failed_when: false
+  failed_when: virtualization_kvm_devices.rc != 0
   changed_when: false
 
 - name: Refuse a cluster where no node can run a virtual machine
   ansible.builtin.assert:
-    that: virtualization_kvm_devices.stdout_lines | map('int') | select('gt', 0) | list | length > 0
+    that: >-
+      virtualization_kvm_devices.stdout_lines | map('trim')
+      | select('match', virtualization_kvm_quantity_pattern) | list | length > 0
     fail_msg: >-
       KubeVirt is available but no node offers devices.kubevirt.io/kvm: the
       workers have no /dev/kvm. Enable hardware virtualisation on them (nested

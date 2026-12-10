@@ -34,6 +34,7 @@
 
 ### Bug Fix
 
+- Read the nodes' allocatable KVM devices as resource quantities in the virtualization role: "1k" was parsed as 0 and failed the check on clusters that do offer KVM; a kubectl error during that wait is now reported as such
 - Move Kube-OVN's default subnet from the chart's 10.16.0.0/16 to 100.65.0.0/16, out of the 10.0.0.0/8 pool Cilium allocates pods from, and list the ranges to reserve in cloud-in-k8s (the in-use slice of that pool, the service CIDR, Kube-OVN's ranges, the node network)
 - Pass the ansible extra-vars of up and deploy-to-libvirt as arrays, replacing the eval in up: a value containing a space, a glob character or a $ was split, expanded or silently truncated on its way to ansible
 - Create every ai-factory namespace at bootstrap, so the wave 0 database application no longer deadlocks writing into namespaces whose own application syncs in wave 3
