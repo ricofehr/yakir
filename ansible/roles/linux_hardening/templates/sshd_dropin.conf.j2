@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# yakir bare-metal SSH hardening. Listen addresses, users, agent and TCP
+# forwarding are left to the host's own configuration.
+PermitRootLogin no
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+X11Forwarding no
+PermitUserEnvironment no
+LoginGraceTime 30
+Ciphers aes256-ctr,aes192-ctr,aes128-ctr
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com

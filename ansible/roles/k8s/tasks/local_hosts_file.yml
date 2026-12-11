@@ -9,6 +9,7 @@
     owner: root
     group: root
     mode: '0644'
+  when: not k8s_shared_host | bool
 
 - name: Update /etc/hosts - Ensure private ip for k8s managers resolved hosts
   become: true
@@ -20,6 +21,7 @@
     group: root
     mode: '0644'
   loop: "{{ k8s_managers }}"
+  when: not k8s_shared_host | bool
 
 - name: Update /etc/hosts - Ensure private ip for k8s nodes resolved hosts
   become: true
@@ -31,6 +33,7 @@
     group: root
     mode: '0644'
   loop: "{{ k8s_nodes }}"
+  when: not k8s_shared_host | bool
 
 - name: Update /etc/hosts - Add control-plane endpoint
   become: true

@@ -1,0 +1,27 @@
+---
+
+# The kubelet owns the pods' slice and rewrites its weight; the host's slices
+# are raised instead. The weight applies to running services at the reload,
+# nothing restarts.
+- name: Ensure the drop-in directory of each host slice exists
+  become: true
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ baremetal_host_slices }}"
+
+- name: Give the host's slices a CPU weight above the pods'
+  become: true
+  ansible.builtin.template:
+    src: slice-cpu.conf.j2
+    dest: "/etc/systemd/system/{{ item }}.d/50-yakir-cpu.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ baremetal_host_slices }}"
+  notify: Reload systemd so the slices take their new CPU weight
+
+...

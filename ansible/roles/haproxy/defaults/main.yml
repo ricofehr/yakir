@@ -2,6 +2,8 @@
 
 haproxy_ip: "10.10.0.250"
 haproxy_eth: "eth0"
+# The address HAProxy listens on for 80, 443 and 2222: every address by default.
+haproxy_bind_address: "*"
 haproxy_http_fw_port: 30080
 haproxy_https_fw_port: 30443
 haproxy_ssh_fw_port: 30022

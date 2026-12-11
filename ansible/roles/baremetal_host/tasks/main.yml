@@ -1,0 +1,26 @@
+---
+
+- name: Check the host can carry the node before changing anything
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Add the ingress address to the host interface
+  ansible.builtin.import_tasks: network.yml
+
+# The provisioner creates every volume directory world-writable (0777): only
+# root, and so the kubelet's bind mounts, may reach them through this one.
+- name: Keep the host's other accounts out of the cluster's volumes
+  become: true
+  ansible.builtin.file:
+    path: "{{ baremetal_host_local_path_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Admit the cluster's traffic through the host firewall
+  ansible.builtin.import_tasks: firewall.yml
+
+- name: Keep the host's services ahead of pods for CPU
+  ansible.builtin.import_tasks: slices.yml
+
+...

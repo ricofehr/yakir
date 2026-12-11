@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+# yakir bare-metal ingress address. netplan appends it to the addresses the
+# interface already has in the other files of this directory.
+network:
+  version: 2
+  {{ baremetal_host_netplan_section }}:
+    {{ baremetal_host_ingress_interface }}:
+      addresses:
+        - "{{ baremetal_host_ingress_ip }}/32"

@@ -9,7 +9,9 @@
 - name: Hardening kernel config
   ansible.builtin.include_tasks: kernel.yml
 
+# Bare metal keeps its boot loader, interface names and uptime.
 - name: Hardening grub config
   ansible.builtin.include_tasks: grub2.yml
+  when: linux_hardening_profile == 'vm'
 
 ...

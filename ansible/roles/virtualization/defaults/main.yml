@@ -8,13 +8,14 @@ virtualization_kubevirt_feature_gates:
   - DeclarativeHotplugVolumes
 
 # The StorageClass disk images are imported into, and how CDI provisions on it.
+virtualization_storage_class: "rook-ceph-block"
+virtualization_storage_profile: "{{ virtualization_rbd_storage_profile }}"
 # CDI only knows the provisioners of its own table, which names upstream Rook's
 # (rook-ceph.rbd.csi.ceph.com), not one named after another Rook namespace:
 # without this spec its StorageProfile stays empty and every import fails.
 # CDI's own entry for Rook RBD, ReadWriteMany first for live migration, except
 # the import cron format: pvc, as the cluster has no VolumeSnapshot CRDs.
-virtualization_storage_class: "rook-ceph-block"
-virtualization_storage_profile:
+virtualization_rbd_storage_profile:
   claimPropertySets:
     - accessModes: ["ReadWriteMany"]
       volumeMode: Block
@@ -23,6 +24,15 @@ virtualization_storage_profile:
     - accessModes: ["ReadWriteOnce"]
       volumeMode: Filesystem
   cloneStrategy: csi-clone
+  dataImportCronSourceFormat: pvc
+# local-path (bare metal): directories on one node, no block volumes, no CSI
+# clone, so CDI copies volumes through its own pods. These are CDI's own
+# defaults for it, pinned so the patch and the adoption check compare the same.
+virtualization_local_path_storage_profile:
+  claimPropertySets:
+    - accessModes: ["ReadWriteOnce"]
+      volumeMode: Filesystem
+  cloneStrategy: copy
   dataImportCronSourceFormat: pvc
 
 ...

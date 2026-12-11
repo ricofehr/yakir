@@ -1,8 +1,11 @@
 ---
 
-haproxy_ip: "{{ sizing_k8s_manager_to_ip[keepalived_node_name] }}"
+# On bare metal the ingress NodePorts answer on the loopback only (k8s_nodeport_addresses).
+haproxy_ip: "{{ '127.0.0.1' if global_baremetal | bool else sizing_k8s_manager_to_ip[keepalived_node_name] }}"
 haproxy_http_fw_port: "{{ global_ingress_http_nodeport }}"
 haproxy_https_fw_port: "{{ global_ingress_https_nodeport }}"
 haproxy_ssh_fw_port: "{{ global_ingress_ssh_nodeport }}"
+# On bare metal the host keeps its own web server on its main address.
+haproxy_bind_address: "{{ global_controlplane_endpoint_ip if global_baremetal | bool else '*' }}"
 
 ...

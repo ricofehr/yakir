@@ -15,7 +15,9 @@
 
 - name: Set timezone to "{{ base_timezone }}"
   become: true
-  when: base_timezone is defined
+  when:
+    - base_timezone is defined
+    - not base_shared_host | bool
   community.general.timezone:
     name: "{{ base_timezone }}"
 
@@ -23,18 +25,21 @@
   become: true
   ansible.builtin.hostname:
     name: "{{ inventory_hostname }}"
+  when: not base_shared_host | bool
 
 - name: Ssh config strict hostkey
   become: true
   ansible.builtin.lineinfile:
     dest: /etc/ssh/ssh_config
     line: 'StrictHostKeyChecking no'
+  when: not base_shared_host | bool
 
 - name: Ssh config userknown
   become: true
   ansible.builtin.lineinfile:
     dest: /etc/ssh/ssh_config
     line: 'UserKnownHostsFile /dev/null'
+  when: not base_shared_host | bool
 
 - name: Ensure low swappiness value
   become: true

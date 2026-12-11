@@ -1,0 +1,441 @@
+#!/bin/bash -e
+
+# shellcheck source=deploy-lib.sh
+source "$(dirname "$0")/deploy-lib.sh"
+
+# Default parameters value. Addresses are documentation ones (RFC 5737): set
+# --host-ip, --ingress-ip and --ingress-allow-cidrs to your own.
+declare HOST_IP="192.0.2.10"
+declare INGRESS_IP="192.0.2.250"
+declare INGRESS_INTERFACE="br0"
+declare INGRESS_ALLOW_CIDRS="192.0.2.0/24"
+declare LOCAL_PATH_DIR="/opt/k8s-pvs"
+declare SIZING="large"
+declare SSH_USER="${USER}"
+declare SSH_KEY=""
+declare -a SSH_KEY_ARGS=()
+declare ASK_BECOME_PASS=""
+declare -a BECOME_PARAM=()
+declare CNI_PLUGIN="flannel"
+declare ANSIBLEPATH="/usr/bin/ansible-playbook"
+declare K8S_DOMAIN="kubernetes.local"
+declare MIRROR_REGISTRY=""
+declare MIRROR_APT=""
+declare MIRROR_PYPI=""
+declare -a MIRROR_PARAMS=()
+declare BACKUP_SERVER_URL=""
+declare BACKUP_ACCESS_KEY=""
+declare BACKUP_ACCESS_SECRET=""
+declare BACKUP_REGION="minio"
+declare SSH_PARAMS="-C -o ControlMaster=auto -o ControlPersist=60s -o ConnectTimeout=30 -o ConnectionAttempts=5"
+declare CERTISSUER="my-selfsigned-ca"
+declare GITOPS_REPO=""
+declare GITOPS_BRANCH="main"
+declare GITOPS_SSH_KEY=""
+declare -a GITOPS_PARAMS=()
+declare LLAMA_API_KEY=""
+declare GITHUB_TOKEN=""
+declare GITLAB_BACKUP_PASSPHRASE_FILE=""
+declare MINIO_ADMIN_CREDENTIALS_FILE=""
+declare ANSIBLE_TAGS=""
+declare -a ANSIBLE_TAGS_PARAM=()
+declare CLOUD_IN_K8S=""
+declare NAT_EXTERNAL_CIDR=""
+declare NAT_EXTERNAL_GATEWAY=""
+declare NAT_EXTERNAL_EXCLUDE_IPS=""
+declare RESERVED_POD_RANGE=""
+declare NO_POD_RANGE_CHECK=""
+declare -a CLOUD_PARAMS=()
+
+
+# Help function
+deployhelp() {
+  cat <<EOF
+Usage: $0 [options]
+Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
+-h                                this is some help text.
+--host-ip xxxx                    the host's current address, reached over SSH, default is $HOST_IP
+--ingress-ip xxxx                 a second, free address of the same network: Kubernetes API and HAProxy (80/443/2222),
+                                  added to --ingress-interface, default is $INGRESS_IP
+--ingress-interface xxxx          the host interface (netplan bridge or ethernet) taking the ingress address, default is $INGRESS_INTERFACE
+--ingress-allow-cidrs a,b         networks allowed to reach the API and Git over SSH when ufw is active, default is $INGRESS_ALLOW_CIDRS
+--local-path-dir xxxx             mounted filesystem holding the cluster's volumes (local-path), default is $LOCAL_PATH_DIR
+--sizing xxxx                     component set, choices are small / medium / large, default is $SIZING
+--ssh-user xxxx                   user Ansible connects as (sudo rights needed), default is \$USER
+--ssh-key xxxx                    private key for that user, default is ssh's own choice
+--ask-become-pass                 prompt for the sudo password, when the user's sudo asks for one
+-c xxx                            CNI plugin, choices are flannel / calico / cilium, default is $CNI_PLUGIN
+--ansible-path xxxx               override ansible path
+--kube-domain xxxx                global kubernetes domain, default is $K8S_DOMAIN
+--container-registry-mirror xxxx  container private mirror registry
+--apt-repository-mirror xxxx      mirror repository URL for apt packages
+--pypi-repository-mirror xxxx     mirror repository URL for pypi packages
+--cert-issuer-type xxxx           Issuer for managing SSL certs, choices are my-ca-issuer (default), letsencrypt-staging, letsencrypt-prod
+--backup-server xxxx              External S3 Server (MinIO / AWS S3) URL; also holds GitLab's objects with --gitops-repo
+--backup-access-key xxxx          S3 Access Key Id
+--backup-access-secret xxxx       S3 Access Key Secret
+--backup-region xxxx              S3 Bucket Region, default is $BACKUP_REGION
+--gitops-repo xxxx                ai-factory git repository url; enables the gitops role when set
+                                  (needs --backup-server and --minio-admin-credentials-file)
+--gitops-branch xxxx              ai-factory git branch, default is $GITOPS_BRANCH
+--gitops-ssh-key xxxx             private deploy key for the ai-factory repository
+--llama-api-key xxxx              api key of the llama-server backing the LLM gateway
+--github-token xxxx               GitHub personal access token for the MCP gateway and context graph
+--gitlab-backup-passphrase-file xxxx
+                                  file holding the passphrase GitLab's off-site rails-secret copies are encrypted with
+--minio-admin-credentials-file xxxx
+                                  yaml file (accessKey, secretKey) of a MinIO admin, to set up GitLab's buckets and off-site store
+--cloud-in-k8s                    install the cloud-in-k8s prerequisites (shared CNI directory, Kube-OVN, Multus, CDI, KubeVirt);
+                                  once given for a cluster, give it on every later run
+--nat-external-cidr xxxx          network the NAT gateways take their external addresses from: the host's own network,
+                                  e.g. 192.0.2.0/24 (needs --cloud-in-k8s and the two flags below)
+--nat-external-gateway xxxx       gateway of that network, e.g. 192.0.2.1
+--nat-external-exclude-ips xxxx   addresses or first..last ranges of that network never given to a NAT gateway (comma separated):
+                                  everything in use on it, e.g. 192.0.2.1..192.0.2.199
+--reserved-pod-range xxxx         the /16 of pod addresses the cloud-in-k8s platform keeps tenant subnets off, as given in
+                                  its compute.reservedRanges, e.g. 10.244.0.0/16 (needed by --cloud-in-k8s with -c cilium)
+--no-pod-range-check              with --cloud-in-k8s -c cilium, skip that check instead, for nodes spanning several /16s
+                                  (reserve every one of them in the platform)
+--ansible-tags xxxx               only run the ansible roles with these tags (comma separated), e.g. on a live cluster
+EOF
+
+exit 1
+}
+
+# Parse cmd options
+while (($# > 0)); do
+  case "$1" in
+    --host-ip)
+      shift
+      HOST_IP="$1"
+      shift
+      ;;
+    --ingress-ip)
+      shift
+      INGRESS_IP="$1"
+      shift
+      ;;
+    --ingress-interface)
+      shift
+      INGRESS_INTERFACE="$1"
+      shift
+      ;;
+    --ingress-allow-cidrs)
+      shift
+      INGRESS_ALLOW_CIDRS="$1"
+      shift
+      ;;
+    --local-path-dir)
+      shift
+      LOCAL_PATH_DIR="$1"
+      shift
+      ;;
+    --sizing)
+      shift
+      SIZING="$1"
+      shift
+      ;;
+    --ssh-user)
+      shift
+      SSH_USER="$1"
+      shift
+      ;;
+    --ssh-key)
+      shift
+      SSH_KEY="$1"
+      shift
+      ;;
+    --ask-become-pass)
+      shift
+      ASK_BECOME_PASS="true"
+      ;;
+    -c)
+      shift
+      CNI_PLUGIN="$1"
+      shift
+      ;;
+    --cert-issuer-type)
+      shift
+      CERTISSUER="$1"
+      shift
+      ;;
+    --kube-domain)
+      shift
+      K8S_DOMAIN="$1"
+      shift
+      ;;
+    --container-registry-mirror)
+      shift
+      MIRROR_REGISTRY="$1"
+      shift
+      ;;
+    --apt-repository-mirror)
+      shift
+      MIRROR_APT="$1"
+      shift
+      ;;
+    --pypi-repository-mirror)
+      shift
+      MIRROR_PYPI="$1"
+      shift
+      ;;
+    --ansible-path)
+      shift
+      ANSIBLEPATH="$1"
+      shift
+      ;;
+    --backup-server)
+      shift
+      BACKUP_SERVER_URL="$1"
+      shift
+      ;;
+    --backup-access-key)
+      shift
+      BACKUP_ACCESS_KEY="$1"
+      shift
+      ;;
+    --backup-access-secret)
+      shift
+      BACKUP_ACCESS_SECRET="$1"
+      shift
+      ;;
+    --backup-region)
+      shift
+      BACKUP_REGION="$1"
+      shift
+      ;;
+    --gitops-repo)
+      shift
+      GITOPS_REPO="$1"
+      shift
+      ;;
+    --gitops-branch)
+      shift
+      GITOPS_BRANCH="$1"
+      shift
+      ;;
+    --gitops-ssh-key)
+      shift
+      GITOPS_SSH_KEY="$1"
+      shift
+      ;;
+    --llama-api-key)
+      shift
+      LLAMA_API_KEY="$1"
+      shift
+      ;;
+    --github-token)
+      shift
+      GITHUB_TOKEN="$1"
+      shift
+      ;;
+    --gitlab-backup-passphrase-file)
+      shift
+      GITLAB_BACKUP_PASSPHRASE_FILE="$1"
+      shift
+      ;;
+    --minio-admin-credentials-file)
+      shift
+      MINIO_ADMIN_CREDENTIALS_FILE="$1"
+      shift
+      ;;
+    --cloud-in-k8s)
+      shift
+      CLOUD_IN_K8S="true"
+      ;;
+    --nat-external-cidr)
+      shift
+      NAT_EXTERNAL_CIDR="$1"
+      shift
+      ;;
+    --nat-external-gateway)
+      shift
+      NAT_EXTERNAL_GATEWAY="$1"
+      shift
+      ;;
+    --nat-external-exclude-ips)
+      shift
+      NAT_EXTERNAL_EXCLUDE_IPS="$1"
+      shift
+      ;;
+    --reserved-pod-range)
+      shift
+      RESERVED_POD_RANGE="$1"
+      shift
+      ;;
+    --no-pod-range-check)
+      shift
+      NO_POD_RANGE_CHECK="true"
+      ;;
+    --ansible-tags)
+      shift
+      ANSIBLE_TAGS="$1"
+      shift
+      ;;
+    -h)
+      shift
+      deployhelp
+      ;;
+    *)
+      shift
+      deployhelp
+      ;;
+  esac
+done
+
+# Everything is checked before the first SSH connection. Values land in the
+# generated inventory or in extra vars: a space or a newline in one would
+# become a variable of its own there.
+for ip in "$HOST_IP" "$INGRESS_IP"; do
+  if ! is_ipv4 "$ip"; then
+    echo "not an IPv4 address: '$ip'"
+    deployhelp
+  fi
+done
+if [[ "$INGRESS_IP" == "$HOST_IP" ]]; then
+  echo "--ingress-ip must be a second address of the host, not --host-ip ($HOST_IP)"
+  deployhelp
+fi
+if [[ ! "$INGRESS_INTERFACE" =~ ^[A-Za-z0-9_.-]{1,15}$ ]]; then
+  echo "not an interface name: '$INGRESS_INTERFACE'"
+  deployhelp
+fi
+if [[ ! "$INGRESS_ALLOW_CIDRS" =~ ^[0-9./,]+$ ]]; then
+  echo "not a comma separated list of IPv4 CIDRs: '$INGRESS_ALLOW_CIDRS'"
+  deployhelp
+fi
+IFS=, read -r -a INGRESS_ALLOW_LIST <<< "$INGRESS_ALLOW_CIDRS"
+for cidr in "${INGRESS_ALLOW_LIST[@]}"; do
+  if ! is_ipv4_cidr "$cidr"; then
+    echo "not an IPv4 CIDR in --ingress-allow-cidrs: '$cidr'"
+    deployhelp
+  fi
+done
+# Compared to the host's mountpoints as is: no trailing slash.
+LOCAL_PATH_DIR="${LOCAL_PATH_DIR%/}"
+if [[ ! "$LOCAL_PATH_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+  echo "--local-path-dir must be an absolute path: '$LOCAL_PATH_DIR'"
+  deployhelp
+fi
+if [[ ! "$CNI_PLUGIN" =~ ^(flannel|calico|cilium)$ ]]; then
+  echo "-c must be flannel, calico or cilium: '$CNI_PLUGIN'"
+  deployhelp
+fi
+if [[ ! "$SIZING" =~ ^(small|medium|large)$ ]]; then
+  echo "--sizing must be small, medium or large: '$SIZING'"
+  deployhelp
+fi
+if [[ ! "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+  echo "not a user name: '$SSH_USER'"
+  deployhelp
+fi
+if [[ -n "$SSH_KEY" && ! -r "$SSH_KEY" ]]; then
+  echo "cannot read $SSH_KEY"
+  deployhelp
+fi
+
+check_nat_external_network "$HOST_IP" "$INGRESS_IP"
+check_reserved_pod_range
+
+# Bare metal has no Rook: GitLab keeps its objects on the S3 server, which the
+# gitops role sets up with the admin credentials. Checked here because that
+# role is the very last thing the playbook runs.
+if [[ -n "$GITOPS_REPO" && ( -z "$BACKUP_SERVER_URL" || -z "$MINIO_ADMIN_CREDENTIALS_FILE" ) ]]; then
+  echo "GitLab's object storage needs --backup-server and --minio-admin-credentials-file with --gitops-repo"
+  deployhelp
+fi
+for offsite_file in "$GITLAB_BACKUP_PASSPHRASE_FILE" "$MINIO_ADMIN_CREDENTIALS_FILE"; do
+  if [[ -n "$offsite_file" && ! -r "$offsite_file" ]]; then
+    echo "cannot read $offsite_file"
+    deployhelp
+  fi
+done
+if [[ -n "$GITLAB_BACKUP_PASSPHRASE_FILE$MINIO_ADMIN_CREDENTIALS_FILE" && -z "$GITOPS_REPO" ]]; then
+  echo "--gitlab-backup-passphrase-file and --minio-admin-credentials-file set up GitLab's stores: they need --gitops-repo"
+  deployhelp
+fi
+
+# Define mirror parameters. An array keeps each -e a single argument, so a value
+# carrying a space cannot split into two.
+[[ -n "$MIRROR_REGISTRY" ]] && MIRROR_PARAMS+=(-e "crio_mirror=$MIRROR_REGISTRY")
+[[ -n "$MIRROR_APT" ]] && MIRROR_PARAMS+=(-e "internal_repos_apt=$MIRROR_APT")
+[[ -n "$MIRROR_PYPI" ]] && MIRROR_PARAMS+=(-e "internal_repos_pypi=$MIRROR_PYPI")
+
+# Define gitops parameters. Without --gitops-repo the playbook skips the role.
+if [[ -n "$GITOPS_REPO" ]]; then
+  GITOPS_PARAMS+=(-e "gitops_repo_url=$GITOPS_REPO" -e "gitops_repo_branch=$GITOPS_BRANCH")
+fi
+[[ -n "$GITOPS_SSH_KEY" ]] && GITOPS_PARAMS+=(-e "gitops_repo_ssh_key=$GITOPS_SSH_KEY")
+[[ -n "$LLAMA_API_KEY" ]] && GITOPS_PARAMS+=(-e "gitops_llama_api_key=$LLAMA_API_KEY")
+[[ -n "$GITHUB_TOKEN" ]] && GITOPS_PARAMS+=(-e "gitops_github_token=$GITHUB_TOKEN")
+# Only paths travel as extra vars; the secrets themselves never enter argv.
+[[ -n "$GITLAB_BACKUP_PASSPHRASE_FILE" ]] && GITOPS_PARAMS+=(-e "gitops_gitlab_backup_passphrase_file=$GITLAB_BACKUP_PASSPHRASE_FILE")
+[[ -n "$MINIO_ADMIN_CREDENTIALS_FILE" ]] && GITOPS_PARAMS+=(-e "gitops_minio_admin_credentials_file=$MINIO_ADMIN_CREDENTIALS_FILE")
+# Define the cloud-in-k8s parameters. The NAT gateways reach the external
+# network through the interface carrying the ingress address.
+[[ -n "$CLOUD_IN_K8S" ]] && CLOUD_PARAMS+=(-e "global_cloud_in_k8s_enabled=true")
+[[ -n "$RESERVED_POD_RANGE" ]] && CLOUD_PARAMS+=(-e "cni_cilium_reserved_pod_range=$RESERVED_POD_RANGE")
+[[ -n "$NO_POD_RANGE_CHECK" ]] && CLOUD_PARAMS+=(-e "cni_cilium_check_reserved_pod_range=false")
+if [[ -n "$NAT_EXTERNAL_CIDR" ]]; then
+  CLOUD_PARAMS+=(-e "multus_external_cidr=$NAT_EXTERNAL_CIDR" -e "multus_external_gateway=$NAT_EXTERNAL_GATEWAY"
+                 -e "multus_external_exclude_ips=$NAT_EXTERNAL_EXCLUDE_IPS" -e "multus_external_interface=$INGRESS_INTERFACE")
+fi
+[[ -n "$ANSIBLE_TAGS" ]] && ANSIBLE_TAGS_PARAM=(--tags "$ANSIBLE_TAGS")
+[[ -n "$ASK_BECOME_PASS" ]] && BECOME_PARAM=(--ask-become-pass)
+[[ -n "$SSH_KEY" ]] && SSH_KEY_ARGS=(-i "$SSH_KEY")
+
+# The node is named after the host: its hostname is read, never set.
+# shellcheck disable=SC2086 # SSH_PARAMS holds several options on purpose
+if ! NODE_NAME=$(ssh $SSH_PARAMS "${SSH_KEY_ARGS[@]}" "${SSH_USER}@${HOST_IP}" hostname -s); then
+  echo "cannot read the hostname of ${SSH_USER}@${HOST_IP} over SSH"
+  exit 1
+fi
+# Kubernetes takes lowercase node names only; refused here, before play 1
+# changes anything on the host.
+if [[ ! "$NODE_NAME" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+  echo "the host's hostname is not usable as a node name (lowercase letters, digits and '-'): '$NODE_NAME'"
+  exit 1
+fi
+
+# Install Ansible
+python3 -mvenv venv
+source venv/bin/activate
+pip3 install -r requirements.txt
+
+pushd ansible > /dev/null
+
+ln -sf sizing_vars/sizing_vars_baremetal.yml sizing_vars.yml
+
+# Prepare inventory: one host, manager, leader and the only node.
+cat > baremetalinventory <<EOF
+[man01]
+${NODE_NAME} ansible_host=${HOST_IP} ansible_user=${SSH_USER} ansible_python_interpreter=/usr/bin/python3${SSH_KEY:+ ansible_ssh_private_key_file=${SSH_KEY}}
+
+[leader:children]
+man01
+
+[managers:children]
+man01
+
+[nodes]
+EOF
+
+# Disable cowsay ansible output
+export ANSIBLE_NOCOWS=1
+
+# Download the Ansible collections
+mkdir -p collections/ansible_collections
+ansible-galaxy collection install -r requirements.yml -p ./collections/
+
+$ANSIBLEPATH -i baremetalinventory \
+--ssh-extra-args="$SSH_PARAMS" playbook.yml "${BECOME_PARAM[@]}" \
+-e "global_baremetal=true" -e "baremetal_sizing=$SIZING" \
+-e "global_controlplane_endpoint_ip=$INGRESS_IP" -e "global_local_path_dir=$LOCAL_PATH_DIR" \
+-e "baremetal_host_ingress_interface=$INGRESS_INTERFACE" \
+-e "baremetal_host_ingress_allow_cidrs=$INGRESS_ALLOW_CIDRS" \
+-e "cni_plugin=$CNI_PLUGIN" -e "global_domain=$K8S_DOMAIN" -e "global_cert_issuer=$CERTISSUER" \
+-e "backup_s3_url=$BACKUP_SERVER_URL" -e "backup_s3_accesskey_id=$BACKUP_ACCESS_KEY" \
+-e "backup_s3_accesskey_secret=$BACKUP_ACCESS_SECRET" -e "backup_s3_region=$BACKUP_REGION" \
+"${MIRROR_PARAMS[@]}" "${GITOPS_PARAMS[@]}" "${CLOUD_PARAMS[@]}" "${ANSIBLE_TAGS_PARAM[@]}"
+
+popd > /dev/null

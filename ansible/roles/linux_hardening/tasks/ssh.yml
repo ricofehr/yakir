@@ -6,6 +6,7 @@
     src: ssh_config
     dest: /etc/ssh/ssh_config
     mode: '0644'
+  when: linux_hardening_profile == 'vm'
 
 - name: Define sshd_config
   become: true
@@ -15,5 +16,52 @@
     mode: '0644'
   notify:
     - Restart ssh
+  when: linux_hardening_profile == 'vm'
+
+# Ubuntu's sshd_config includes sshd_config.d first, in name order, and the
+# first value wins: 10- comes before the 50-cloud-init.conf and
+# 60-cloudimg-settings.conf Ubuntu ships, which may allow passwords. A drop-in
+# that breaks the whole configuration, or does not take effect, is removed
+# again: left in place, the next sshd restart could lock the host out.
+- name: Harden sshd with a drop-in, leaving the host's own sshd_config alone
+  when: linux_hardening_profile == 'baremetal'
+  become: true
+  block:
+    - name: Write the sshd hardening drop-in
+      ansible.builtin.template:
+        src: sshd_dropin.conf.j2
+        dest: "{{ linux_hardening_sshd_dropin }}"
+        owner: root
+        group: root
+        mode: '0644'
+        validate: /usr/sbin/sshd -t -f %s
+      notify:
+        - Restart ssh
+
+    - name: Read the effective sshd configuration with the drop-in
+      ansible.builtin.command: /usr/sbin/sshd -T
+      register: linux_hardening_sshd_effective
+      changed_when: false
+
+    - name: Check sshd refuses passwords and root logins
+      ansible.builtin.assert:
+        that:
+          - "'passwordauthentication no' in linux_hardening_sshd_effective.stdout_lines"
+          - "'permitrootlogin no' in linux_hardening_sshd_effective.stdout_lines"
+        fail_msg: >-
+          Another file of /etc/ssh/sshd_config.d, or sshd_config itself, sets
+          PasswordAuthentication or PermitRootLogin before {{ linux_hardening_sshd_dropin }}.
+          The drop-in was removed; settle those settings on the host, then run again.
+  rescue:
+    - name: Remove the sshd drop-in so the next sshd restart still works
+      ansible.builtin.file:
+        path: "{{ linux_hardening_sshd_dropin }}"
+        state: absent
+
+    - name: Stop on the sshd hardening failure
+      ansible.builtin.fail:
+        msg: >-
+          sshd hardening failed and its drop-in was removed:
+          {{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('')) }}
 
 ...

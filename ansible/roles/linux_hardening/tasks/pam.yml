@@ -1,49 +1,59 @@
 ---
 
-- name: Block wheel group for sudo cmd
+- name: List the PAM modules the host ships
+  ansible.builtin.find:
+    paths: "{{ linux_hardening_pam_module_dirs }}"
+    patterns: "pam_*.so"
+    file_type: any
+  register: linux_hardening_pam_modules
+
+- name: Select the PAM rules for this host and profile
+  ansible.builtin.set_fact:
+    linux_hardening_pam_applied: >-
+      {{ linux_hardening_pam_rules
+         | selectattr('module', 'in', linux_hardening_pam_modules.files | map(attribute='path') | map('basename') | list)
+         | selectattr('profiles', 'contains', linux_hardening_profile)
+         | map(attribute='name') | list }}
+
+# Earlier runs wrote these blocks under Ansible's default marker. On a VM that
+# file is yakir's alone, so the old blocks are cleared once; a shared host's
+# default-marker blocks may be its owner's and are never touched.
+- name: Remove the PAM and login.defs blocks earlier runs wrote under the default marker
   become: true
   ansible.builtin.blockinfile:
     path: "{{ item }}"
-    block: |
-      auth required pam_wheel.so
-  loop:
-    - /etc/pam.d/sudo
-    - /etc/pam.d/su
+    state: absent
+  loop: "{{ (linux_hardening_pam_rules | map(attribute='files') | flatten + ['/etc/login.defs']) | unique }}"
+  when: linux_hardening_profile == 'vm'
 
-- name: Password policy
+- name: Write each PAM rule whose module exists, remove the others
   become: true
   ansible.builtin.blockinfile:
-    path: /etc/pam.d/passwd
-    block: |
-      password required pam_cracklib.so minlen=12 minclass=3 \
-                         dcredit=0 ucredit=0 lcredit=0 \
-                         ocredit=0 maxrepeat=1 \
-                         maxsequence=1 gecoscheck \
-                         reject_username enforce_for_root
+    path: "{{ item.1 }}"
+    block: "{{ item.0.block }}"
+    marker: "# {mark} YAKIR {{ item.0.name }}"
+    state: "{{ 'present' if item.0.name in linux_hardening_pam_applied else 'absent' }}"
+  loop: "{{ linux_hardening_pam_rules | subelements('files') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
 
-- name: Block account login attempts after 3 fails
-  become: true
-  ansible.builtin.blockinfile:
-    path: "{{ item }}"
-    block: |
-      auth required pam_tally.so deny=3 lock_time=300
-  loop:
-    - /etc/pam.d/login
-    - /etc/pam.d/sshd
+- name: Report the PAM rules not applied to this host
+  ansible.builtin.debug:
+    msg: >-
+      Not applied: {{ linux_hardening_pam_rules | rejectattr('name', 'in', linux_hardening_pam_applied)
+                      | map(attribute='name') | join('; ') }}
+      (module missing on the host, or not part of the {{ linux_hardening_profile }} profile).
+  when: linux_hardening_pam_rules | length != linux_hardening_pam_applied | length
 
-- name: Password PAM hash
-  become: true
-  ansible.builtin.blockinfile:
-    path: /etc/pam.d/common-password
-    block: |
-      password required pam_unix.so obscure sha512 rounds=65536
-
+# A shared host keeps its own hashing (Ubuntu: yescrypt).
 - name: Password Login hash
   become: true
   ansible.builtin.blockinfile:
     path: /etc/login.defs
+    marker: "# {mark} YAKIR password hashing"
     block: |
       ENCRYPT_METHOD SHA512
       SHA_CRYPT_MIN_ROUNDS 65536
+  when: linux_hardening_profile == 'vm'
 
 ...

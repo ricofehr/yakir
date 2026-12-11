@@ -1,0 +1,72 @@
+---
+
+# The pinned client is a linux-amd64 binary, run on the controller.
+- name: Check the controller can run MinIO's client
+  ansible.builtin.command: uname -sm
+  register: gitops_controller_platform
+  changed_when: false
+  delegate_to: localhost
+  run_once: true
+
+- name: Fail early on a controller the pinned client cannot run on
+  ansible.builtin.assert:
+    that: gitops_controller_platform.stdout == "Linux x86_64"
+    fail_msg: >-
+      GitLab's off-site store is set up from the controller with a linux-amd64 mc;
+      this controller is {{ gitops_controller_platform.stdout }}.
+  run_once: true
+
+- name: Read the MinIO admin credentials on the controller
+  ansible.builtin.set_fact:
+    gitops_minio_admin: "{{ lookup('file', gitops_minio_admin_credentials_file) | from_yaml }}"
+  no_log: true
+
+# Checked without no_log, so a failure says what is wrong; only lengths are
+# compared, nothing secret is printed.
+- name: Check the admin credentials file holds an access and a secret key
+  ansible.builtin.assert:
+    that:
+      - gitops_minio_admin.accessKey | default('') | length > 0
+      - gitops_minio_admin.secretKey | default('') | length > 0
+    fail_msg: >-
+      {{ gitops_minio_admin_credentials_file }} must hold accessKey and secretKey.
+    quiet: true
+
+- name: Prepare a private working directory on the controller
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: yakir-mc
+  register: gitops_mc_dir
+  delegate_to: localhost
+  run_once: true
+
+- name: Fetch MinIO's client, pinned by checksum
+  ansible.builtin.get_url:
+    url: "{{ gitops_mc_url }}"
+    dest: "{{ gitops_mc_dir.path }}/mc"
+    checksum: "sha256:{{ gitops_mc_sha256 }}"
+    mode: "0700"
+  delegate_to: localhost
+  run_once: true
+
+# Credentials go to mc through its own config file, mode 0600 in the
+# private directory, never through the environment or argv: Ansible puts a
+# task's environment on the command line it runs.
+- name: Create mc's private configuration directory
+  ansible.builtin.file:
+    path: "{{ gitops_mc_dir.path }}/config"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  run_once: true
+
+- name: Write mc's configuration with the admin alias
+  ansible.builtin.template:
+    src: mc-config.json.j2
+    dest: "{{ gitops_mc_dir.path }}/config/config.json"
+    mode: "0600"
+  delegate_to: localhost
+  run_once: true
+  no_log: true
+
+...

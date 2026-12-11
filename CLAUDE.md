@@ -10,9 +10,16 @@ kubeadm. Three deployment paths, one Ansible stack behind all of them:
 
 - **Vagrant** (`./up`) — local VMs, sizings `small` / `medium` / `large`.
 - **Terraform + libvirt** (`./deploy-to-libvirt`) — VMs on a KVM hypervisor.
-- The deploy scripts create three symlinks that everything else depends on:
-  `Vagrantfile`, `ansible/inventory`, and `ansible/sizing_vars.yml`. They are
-  gitignored and generated — never commit them, never hand-edit them.
+- **Bare metal** (`./deploy-to-baremetal`) — one all-in-one node on an existing,
+  shared Ubuntu host. One switch, `global_baremetal`, from which `group_vars`
+  derives every difference; roles never test it themselves. Anything that
+  touches the host itself (identity, accounts, boot, network, sysctl, PAM, ssh)
+  must stay safe for the other services that host runs.
+- The deploy scripts create the symlinks and inventories everything else
+  depends on: `Vagrantfile`, `ansible/inventory`, `ansible/sizing_vars.yml`,
+  `ansible/tfinventory` and `ansible/baremetalinventory`. They are gitignored
+  and generated — never commit them, never hand-edit them. `deploy-lib.sh`
+  holds the address checks both deploy scripts source.
 
 ## Commands
 
@@ -20,7 +27,8 @@ kubeadm. Three deployment paths, one Ansible stack behind all of them:
 cd ansible && ansible-lint          # the gate; must be clean at profile "production"
 cd ansible && ansible-galaxy collection install -r requirements.yml -p ./collections
 tflint --chdir=tf/libvirt           # terraform is not installed locally; tflint only
-shellcheck up deploy-to-libvirt     # both must stay clean
+shellcheck -x deploy-to-libvirt deploy-to-baremetal deploy-lib.sh   # must stay clean
+shellcheck up                       # only the pre-existing SC1091 info on venv/bin/activate
 ```
 
 **Run `ansible-lint` from `ansible/`, not from the repo root.** `ansible.cfg`
@@ -38,9 +46,9 @@ Local and CI invocations differ; local is the one you can actually run.
 ansible/
   group_vars/all/global    global + transversal variables — the widest scope
   group_vars/{leader,managers,nodes}/
-  sizing_vars/             per-sizing VM topology (small/medium/large)
+  sizing_vars/             per-sizing topology (small/medium/large VMs, baremetal)
   inventories/             inventory_small | inventory_medium | inventory_large
-  roles/                   20 roles, see README for the one-line description of each
+  roles/                   25 roles, see README for the one-line description of each
 tf/libvirt/                KVM provisioning
 vagrantfiles/              one Vagrantfile flavour per sizing
 ```
@@ -56,8 +64,10 @@ gets hard to reason about.
 `ansible/playbook.yml` runs four plays, and the order is a dependency chain,
 not a preference:
 
-1. **managers + nodes** — `internal_repos`, `base`, `linux_hardening`, `crio`
-2. **managers**, `serial: 1` — `helm`, `keepalived`, `k8s`, `haproxy`
+1. **managers + nodes** — `baremetal_host` (bare metal only, first, so its
+   checks fail before anything changes), `internal_repos`, `base`,
+   `linux_hardening`, `crio`
+2. **managers**, `serial: 1` — `helm`, `keepalived` (not on bare metal), `k8s`, `haproxy`
 3. **nodes** — `k8s` (worker tag)
 4. **leader** — `cni`, `csi`, `postinstall`, `ingress`, `cert_manager`,
    `reloader`, `reflector`, `monitoring`, `logcollect`, `backup`, `bench`,
@@ -89,6 +99,7 @@ being set (`backup`, `gitops`). Preserve those guards when editing.
   `Vagrantfile`, `ansible/group_vars/master/passwords`, `*.tfvars`, or
   `*.tfstate`. All are gitignored for a reason.
 - **Never run `terraform apply` or `destroy`.** Produce a plan and hand it to a
-  human. Same for `./up` and `./deploy-to-libvirt` — these provision real VMs.
+  human. Same for `./up` and `./deploy-to-libvirt` — these provision real VMs —
+  and for `./deploy-to-baremetal`, which reconfigures a real host.
 - Task names are read by an operator watching a run at 3am. Write them for that
   reader.

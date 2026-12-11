@@ -4,4 +4,8 @@
   when: csi_plugin == 'rook'
   ansible.builtin.import_tasks: rook.yml
 
+- name: Local-path storage
+  when: csi_plugin == 'local-path'
+  ansible.builtin.import_tasks: local_path.yml
+
 ...

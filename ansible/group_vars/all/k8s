@@ -19,5 +19,27 @@ k8s_version: "v{{ global_kubernetes_version }}"
 k8s_kubernetes_python_version: "{{ global_kubernetes_python_version }}"
 k8s_metric_server_version: "{{ global_metric_server_version }}"
 k8s_pod_cidr: "{{ global_k8s_pod_cidr }}"
+# A cluster without workers schedules on its control plane.
+k8s_controlplane_schedulable: "{{ global_baremetal | bool and global_k8s_nodes | length == 0 }}"
+# On bare metal the host's own services keep this much: the pods' cgroup is
+# capped as a group at capacity minus it, and pods are evicted first. A set
+# evictionHard replaces the kubelet's defaults as a whole, so every signal is
+# listed: its defaults, with more memory headroom.
+k8s_system_reserved: "{{ {'cpu': '2', 'memory': '8Gi'} if global_baremetal | bool else {} }}"
+k8s_eviction_hard: "{{ k8s_baremetal_eviction_hard if global_baremetal | bool else {} }}"
+k8s_baremetal_eviction_hard:
+  memory.available: "2Gi"
+  nodefs.available: "10%"
+  nodefs.inodesFree: "5%"
+  imagefs.available: "15%"
+  imagefs.inodesFree: "5%"
+# Not on a shared host: its unauthenticated cluster-admin endpoint would be open
+# to every local process.
+k8s_kubeproxy_enabled: "{{ not global_baremetal | bool }}"
+k8s_shared_host: "{{ global_baremetal | bool }}"
+# On bare metal HAProxy reaches the ingress NodePorts on the loopback, and they
+# answer nowhere else: on the host's addresses kube-proxy would forward them to
+# Traefik ahead of ufw, past the networks --ingress-allow-cidrs allows.
+k8s_nodeport_addresses: "{{ ['127.0.0.0/8'] if global_baremetal | bool else [] }}"
 
 ...

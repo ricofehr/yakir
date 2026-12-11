@@ -3,5 +3,8 @@
 virtualization_cdi_version: "{{ global_cdi_version }}"
 virtualization_kubevirt_version: "{{ global_kubevirt_version }}"
 virtualization_storage_class: "{{ global_storage_class }}"
+virtualization_storage_profile: >-
+  {{ virtualization_local_path_storage_profile if global_baremetal | bool
+     else virtualization_rbd_storage_profile }}
 
 ...

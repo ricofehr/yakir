@@ -5,5 +5,9 @@ base_timezone: "Europe/Paris"
 base_layout: "fr"
 base_firstboot_creates_path: "{{ ansible_facts['env']['HOME'] }}/.ansible/base_first_boot"
 base_dns_resolved_server: "8.8.8.8"
+# True on a host that is not the cluster's alone (bare metal): its identity and
+# accounts are left as they are - hostname, timezone, the login user's shell,
+# password and sudo rights, and the global ssh client configuration.
+base_shared_host: false
 
 ...

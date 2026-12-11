@@ -1,0 +1,16 @@
+---
+
+# Never netplan apply, nor a networkd reload: either may re-create or
+# reconfigure the link. The address is added live by the role; this only
+# renders the configuration networkd reads at the next boot.
+- name: Generate the networkd configuration from netplan
+  become: true
+  ansible.builtin.command: netplan generate
+  changed_when: true
+
+- name: Reload systemd so the slices take their new CPU weight
+  become: true
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+...

@@ -1,0 +1,7 @@
+---
+
+# vm: a disposable VM, hardened in full. baremetal: a shared host, hardened
+# without touching its boot setup, sudo or networking choices.
+linux_hardening_profile: "{{ 'baremetal' if global_baremetal | bool else 'vm' }}"
+
+...
