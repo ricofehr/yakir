@@ -16,12 +16,6 @@
     executable: /bin/bash
     creates: /usr/share/keyrings/helm.gpg
 
-- name: Convert Helm GPG key to dearmored format
-  become: true
-  ansible.builtin.apt_key:
-    file: /usr/share/keyrings/helm.gpg
-    state: present
-
 - name: Add Helm repository
   become: true
   ansible.builtin.apt_repository:

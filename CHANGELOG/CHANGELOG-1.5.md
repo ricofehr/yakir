@@ -53,3 +53,4 @@
 - Exclude terminal pods from every readiness gate: an Evicted or completed pod never reaches Ready, so one corpse left behind by node pressure held the wait for its full timeout and failed the play
 - Scope the Argo CD root application to its own AppProject rather than default, which permits any destination and any resource kind
 - Drop the unused MIRROR_APT_PARAM and MIRROR_PYPI_PARAM assignments from up
+- Add the cri-o and Helm signing keys without apt-key, which Ubuntu 26.04 no longer ships: the run stopped at the cri-o key on such a host
