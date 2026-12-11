@@ -12,5 +12,7 @@ cni_cilium_exclusive: "{{ not (global_cloud_in_k8s_enabled | bool) }}"
 cni_pod_cidr: "{{ global_k8s_pod_cidr }}"
 # The cloud-in-k8s platform reserves the pods' range: keep every node inside it.
 cni_cilium_check_reserved_pod_range: "{{ global_cloud_in_k8s_enabled }}"
+# Bare metal is one node: a second operator replica could never be scheduled.
+cni_cilium_operator_replicas: "{{ 1 if global_baremetal | bool else 2 }}"
 
 ...
