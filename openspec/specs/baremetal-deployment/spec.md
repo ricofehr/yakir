@@ -1,0 +1,273 @@
+# baremetal-deployment Specification
+
+## Purpose
+Installs yakir as a single all-in-one Kubernetes node on an existing Ubuntu host, without
+provisioning VMs and without breaking the services the host already runs.
+
+## Requirements
+
+### Requirement: The deploy script targets one existing host
+`deploy-to-baremetal` SHALL install the cluster on the host given by `--host-ip` without
+provisioning anything, using an inventory of that single host as manager, leader and only
+node. It SHALL accept the same CNI, domain, mirror, cert-issuer, backup, gitops and
+`--ansible-tags` options as `deploy-to-libvirt`.
+
+#### Scenario: Plain install
+- **WHEN** an operator runs `deploy-to-baremetal --host-ip 192.0.2.10 --ingress-ip 192.0.2.250 --ingress-interface br0`
+- **THEN** no VM is created and the playbook runs against that one host
+
+#### Scenario: Roles replayed on a live node
+- **WHEN** the operator adds `--ansible-tags monitoring`
+- **THEN** only the tagged roles run on the host
+
+### Requirement: The node keeps the host's hostname
+The inventory host and the Kubernetes node SHALL be named after the target's current
+hostname, and the deployment SHALL NOT change that hostname.
+
+#### Scenario: Hostname read from the host
+- **WHEN** the target's hostname is `server1`
+- **THEN** the node registers as `server1` and `hostname` still returns `server1` after the run
+
+### Requirement: The host's accounts and client settings are left alone
+On bare metal the deployment SHALL NOT change the timezone, the login user's shell or
+password, the sudoers file, or the global SSH client configuration.
+
+#### Scenario: Login user after the run
+- **WHEN** the login user's shell is zsh and it has a password
+- **THEN** after the run its shell is still zsh, its password still works, and `/etc/ssh/ssh_config` and `/etc/sudoers` are unchanged
+
+### Requirement: Addresses are checked before anything runs
+The script SHALL refuse a `--host-ip` or `--ingress-ip` that is not an IPv4 address, an
+ingress address equal to the host address, and an `--ingress-allow-cidrs` entry that is
+not an IPv4 CIDR. It exits before the playbook runs.
+
+#### Scenario: Malformed address
+- **WHEN** `--ingress-ip 192.0.2.300` is given
+- **THEN** the script names the value and exits without running the playbook
+
+#### Scenario: Same address twice
+- **WHEN** `--ingress-ip` equals `--host-ip`
+- **THEN** the script says the ingress address must be a second address and exits
+
+### Requirement: Defaults are documentation values
+Without flags, every address default SHALL be an RFC 5737 documentation address, the
+sizing SHALL be `large` and the local-path directory SHALL be `/opt/k8s-pvs`.
+
+#### Scenario: Help output
+- **WHEN** an operator runs `deploy-to-baremetal -h`
+- **THEN** the defaults shown are in `192.0.2.0/24`, `large` and `/opt/k8s-pvs`
+
+### Requirement: The ingress address is added without disrupting the interface
+The deployment SHALL configure the ingress address on the given interface persistently,
+alongside the existing addresses, without restarting the interface or the links attached
+to it. A re-run SHALL change nothing.
+
+#### Scenario: First run
+- **WHEN** the address is not yet on the interface
+- **THEN** it is present after the run, survives a reboot, and the host address never stops answering
+
+#### Scenario: Missing interface
+- **WHEN** `--ingress-interface` names an interface the host does not have
+- **THEN** the run fails before changing the network configuration
+
+#### Scenario: Address used by another machine
+- **WHEN** the ingress address answers on the network but is not configured on the host
+- **THEN** the run fails before changing anything and names the address
+
+### Requirement: The ingress address carries the API and the ingress ports
+The Kubernetes API endpoint SHALL be the ingress address on the API port, and HAProxy SHALL
+listen on ports 80, 443 and 2222 of the ingress address only. No virtual-IP failover is
+deployed.
+
+#### Scenario: Web server on the host address
+- **WHEN** another web server listens on the host address port 443
+- **THEN** HAProxy serves port 443 of the ingress address and the other web server is unaffected
+
+#### Scenario: Port held on all addresses
+- **WHEN** a process other than HAProxy listens on `0.0.0.0:443`
+- **THEN** the run fails before installing HAProxy and names the port and the process
+
+#### Scenario: kubeconfig
+- **WHEN** the admin kubeconfig is used from another machine
+- **THEN** it reaches the API at the ingress address
+
+### Requirement: The VM paths keep listening on every address
+On the Vagrant and libvirt paths HAProxy SHALL keep binding all addresses and keepalived
+SHALL keep floating the control-plane address.
+
+#### Scenario: libvirt deployment
+- **WHEN** `deploy-to-libvirt` runs
+- **THEN** HAProxy binds `*:80`, `*:443`, `*:2222` and keepalived is deployed on the managers
+
+### Requirement: Local-path is the default storage
+On bare metal the default StorageClass SHALL be `local-path`, storing volumes under the
+configured directory. Rook-Ceph SHALL NOT be deployed, and the monitoring, logging and
+tracing volumes SHALL use `local-path`.
+
+#### Scenario: Claim without a class
+- **WHEN** a PVC names no StorageClass
+- **THEN** it binds to a `local-path` volume whose data sits under the configured directory
+
+#### Scenario: No Ceph
+- **WHEN** the deployment completes
+- **THEN** no Rook or Ceph resource exists in the cluster
+
+### Requirement: The local-path directory must be a dedicated mount
+The run SHALL fail before installing the storage provisioner when the configured
+directory is not a mountpoint.
+
+#### Scenario: Directory on the root filesystem
+- **WHEN** `/opt/k8s-pvs` exists but is not a mountpoint
+- **THEN** the run fails and says the directory must be a mounted filesystem
+
+### Requirement: The only node schedules workloads
+When the cluster has no worker node, the control-plane node SHALL carry no `NoSchedule`
+taint, on the first run and on every re-run.
+
+#### Scenario: Ordinary workload
+- **WHEN** a Deployment without tolerations is created
+- **THEN** its pods are scheduled on the single node
+
+#### Scenario: Taint re-added
+- **WHEN** someone re-adds the control-plane taint and the deployment runs again
+- **THEN** the taint is removed
+
+### Requirement: No unauthenticated API proxy on the host
+On bare metal the deployment SHALL NOT run a `kubectl proxy` service on the host.
+
+#### Scenario: Loopback port
+- **WHEN** the deployment completes
+- **THEN** no `kubeproxy` unit runs and port 8001 is left to the host's own services
+
+### Requirement: The large component set is the default
+The `baremetal` sizing SHALL deploy what the `large` sizing deploys (monitoring, log
+collection, tracing) unless the operator selects `medium` or `small`, which apply the same
+gates as their VM counterparts.
+
+#### Scenario: Default sizing
+- **WHEN** no `--sizing` is given
+- **THEN** monitoring, logcollect and tracing are deployed
+
+#### Scenario: Smaller set
+- **WHEN** `--sizing small` is given
+- **THEN** monitoring, logcollect and tracing are skipped
+
+### Requirement: The host firewall admits cluster traffic
+When ufw is active, the deployment SHALL allow traffic from the pod network to the host's
+cluster ports (a configurable list) and out through the host, refuse pod source addresses
+arriving from the network, open ports 80 and 443 on the ingress address to anywhere, and
+the API and Git-SSH ports on the ingress address to the configured source networks only,
+with no other path to those services through NodePorts. Rules already in place SHALL be
+kept.
+
+#### Scenario: Pods reach the API
+- **WHEN** ufw denies incoming traffic by default
+- **THEN** CoreDNS and the other pods reach the API server through the service address
+
+#### Scenario: kubectl from an allowed network
+- **WHEN** a client in an `--ingress-allow-cidrs` network connects to the ingress address port 6443
+- **THEN** the connection is accepted, and refused from any other network
+
+#### Scenario: Git over SSH through a NodePort
+- **WHEN** a client outside the allowed networks connects to the ingress NodePort of Git over SSH on any host address
+- **THEN** nothing answers: the NodePorts listen on the loopback only
+
+#### Scenario: Host service closed to pods
+- **WHEN** a pod connects to a host port outside the configured list
+- **THEN** ufw refuses it
+
+#### Scenario: ufw inactive
+- **WHEN** ufw is not active on the host
+- **THEN** no firewall rule is added
+
+### Requirement: Pod addresses stay inside the opened range
+On bare metal every CNI plugin SHALL give pods addresses from the cluster's pod CIDR
+(`global_k8s_pod_cidr`), and the host firewall SHALL admit that same range.
+
+#### Scenario: Cilium on bare metal
+- **WHEN** the deployment runs with Cilium
+- **THEN** every pod address is inside `global_k8s_pod_cidr`
+- **AND** the ufw pod rules name that range
+
+### Requirement: CDI provisions on local-path
+With the cloud-in-k8s prerequisites on bare metal, CDI's StorageProfile for the default
+StorageClass SHALL claim `ReadWriteOnce` Filesystem volumes and clone by copy; the VM paths
+SHALL keep the Rook RBD profile.
+
+#### Scenario: Bare-metal profile
+- **WHEN** the `virtualization` role runs on bare metal
+- **THEN** the StorageProfile of `local-path` lists only `ReadWriteOnce` Filesystem and clone strategy `copy`
+
+#### Scenario: VM profile
+- **WHEN** the `virtualization` role runs on a VM path
+- **THEN** the StorageProfile is the Rook RBD one, unchanged
+
+### Requirement: cloud-in-k8s prerequisites are available on bare metal
+`deploy-to-baremetal` SHALL accept `--cloud-in-k8s` and the NAT external-network flags with
+the same checks as `deploy-to-libvirt`, require the host and ingress addresses to be in the
+NAT network, and attach the NAT gateways through the ingress interface. When ufw is active,
+Kube-OVN's join network SHALL be admitted to the host.
+
+#### Scenario: Opt-in
+- **WHEN** `--cloud-in-k8s --nat-external-cidr 192.0.2.0/24 --nat-external-gateway 192.0.2.1 --nat-external-exclude-ips 192.0.2.1..192.0.2.199` is given
+- **THEN** Kube-OVN, Multus, CDI and KubeVirt are installed on the single node, and the external network uses the ingress interface
+
+#### Scenario: Host outside the NAT network
+- **WHEN** `--host-ip` is not in `--nat-external-cidr`
+- **THEN** the script names the address and exits before the playbook runs
+
+#### Scenario: Not requested
+- **WHEN** `--cloud-in-k8s` is not given
+- **THEN** none of those components is installed
+
+### Requirement: Host services outweigh pods for CPU
+On bare metal the host's system and user slices SHALL get a configurable CPU weight above
+the weight the kubelet gives the pods' cgroup, so host services win CPU contention. No
+hard CPU cap is placed on pods.
+
+#### Scenario: CPU contention
+- **WHEN** pods and a host service both saturate the CPU
+- **THEN** the host service gets the larger share according to the configured weight
+
+### Requirement: Memory and CPU are reserved for the host
+On bare metal the kubelet SHALL reserve a configurable amount of memory and CPU for the
+host, cap the pods' cgroup as a group at node capacity minus that reserve, and evict pods
+before allocatable memory is exhausted. Host processes are not limited by the reserve.
+
+#### Scenario: Pods exceed the cap
+- **WHEN** pods together try to use more memory than capacity minus the reserve
+- **THEN** pod processes are OOM-killed or evicted and host services keep running
+
+#### Scenario: Memory pressure
+- **WHEN** pod memory use approaches the node's allocatable memory
+- **THEN** the kubelet evicts pods before the host's reserved memory is consumed
+
+### Requirement: GitLab's object storage lives on the external S3 store
+On bare metal, when a GitOps repository and an S3 server with admin credentials are given,
+the deployment SHALL create GitLab's buckets on that server under a configurable name
+prefix, create a user allowed only on those buckets, and store its credentials and the
+endpoint in GitLab's namespace. Re-runs SHALL keep the stored credentials.
+
+#### Scenario: First deployment
+- **WHEN** the deployment runs with `--gitops-repo`, `--backup-server` and `--minio-admin-credentials-file`
+- **THEN** every GitLab bucket exists with the prefix, and the credentials Secret in GitLab's namespace reaches them
+
+#### Scenario: Bucket names on a shared store
+- **WHEN** the S3 server already holds the off-site backup bucket
+- **THEN** no GitLab data bucket takes its name, and the off-site bucket and its lock are untouched
+
+#### Scenario: Scoped user
+- **WHEN** the stored credentials are used against a bucket outside the prefix list
+- **THEN** the S3 server denies access
+
+#### Scenario: Re-run
+- **WHEN** the deployment runs again
+- **THEN** the Secret keeps the same keys and the buckets keep their objects
+
+### Requirement: GitOps on bare metal needs the S3 store
+`deploy-to-baremetal` SHALL refuse `--gitops-repo` without `--backup-server` and
+`--minio-admin-credentials-file`, before the playbook runs.
+
+#### Scenario: Missing S3 server
+- **WHEN** `--gitops-repo` is given without `--backup-server`
+- **THEN** the script says GitLab's object storage needs both flags and exits
