@@ -32,6 +32,7 @@
 - Add deploy-to-libvirt --reserved-pod-range, the /16 of pod addresses given to the cloud-in-k8s platform, required by --cloud-in-k8s with Cilium unless --no-pod-range-check is given
 - Fail the cni step, with cloud-in-k8s on, when a node's pod range lies outside that /16, or when not every node's range can be read
 - Add an off-cluster test of the pod CIDR check, the Cilium pool and the node pod range guard (roles/cni/tests/pod-pool/run.sh)
+- Set the CDI StorageProfile of the default StorageClass (ReadWriteMany then ReadWriteOnce Block, ReadWriteOnce Filesystem, csi-clone, pvc import-cron format), which CDI leaves empty for a Rook provisioner named after a non-default namespace, so disk image imports no longer fail; fail the step when CDI does not adopt it
 - Refuse, by an admission policy installed with Multus, pods outside the cloud-in-k8s namespaces that name anything but their own attachments by bare name, replace their default network, or set the Kube-OVN annotations that pick their firewalling, subnet or address, letting Kube-OVN's NAT gateways through
 - Ship an off-cluster check of that policy (roles/multus/tests/networks-policy/run.sh), evaluating it with cel-go against a list of pods
 - Restart the Multus daemons when their namespace isolation setting changes
