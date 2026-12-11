@@ -20,5 +20,8 @@ virtualization_manifests:
     sha256: "43106136dbce3312bdbfdeae612aacafc6c12da518d233f90645b4685d84a2af"
 
 virtualization_kubevirt_namespace: "kubevirt"
+# A positive resource quantity, as the kubelet writes a device count: "110",
+# "1k". Zero is always written "0", which this does not match.
+virtualization_kvm_quantity_pattern: '^[1-9][0-9]*[kMGTPE]?$'
 
 ...
