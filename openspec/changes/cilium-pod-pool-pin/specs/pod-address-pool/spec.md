@@ -1,3 +1,12 @@
+# Spec Delta
+
+## Purpose
+
+Where pods get their addresses on a cluster built by this repository: one pod CIDR shared by
+kubeadm and every CNI plugin, a running Cilium pool that is never changed, and a guard keeping
+the nodes' pod ranges inside the range a platform such as cloud-in-k8s keeps its tenant
+subnets off.
+
 ## ADDED Requirements
 
 ### Requirement: Pods are addressed from the cluster's pod CIDR
