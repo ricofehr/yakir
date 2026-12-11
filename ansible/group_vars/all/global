@@ -44,6 +44,9 @@ global_ingress_http_nodeport: 30080
 global_ingress_https_nodeport: 30443
 # Git over SSH to the factory's GitLab: HAProxy :2222 on the managers forwards here.
 global_ingress_ssh_nodeport: 30022
+# Pods' addresses: kubeadm's podSubnet, Calico's pool, Flannel's network and,
+# on a fresh install, Cilium's cluster pool. A running Cilium keeps the pool it was built with.
+global_k8s_pod_cidr: "10.244.0.0/16"
 
 # cert-manager config
 global_cert_manager_selfsigned_issuer: "my-ca-issuer"

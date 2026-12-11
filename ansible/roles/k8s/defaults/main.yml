@@ -13,6 +13,7 @@ k8s_nodes_group_name: nodes
 k8s_version: "v1.24.0"
 k8s_kubernetes_python_version: "25.0.0"
 k8s_metric_server_version: "v0.6.1"
+k8s_pod_cidr: "10.244.0.0/16"
 
 k8s_metric_repo: https://github.com/kubernetes-sigs/metrics-server
 

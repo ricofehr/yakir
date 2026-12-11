@@ -18,5 +18,6 @@ k8s_managers: "{{ global_k8s_managers }}"
 k8s_version: "v{{ global_kubernetes_version }}"
 k8s_kubernetes_python_version: "{{ global_kubernetes_python_version }}"
 k8s_metric_server_version: "{{ global_metric_server_version }}"
+k8s_pod_cidr: "{{ global_k8s_pod_cidr }}"
 
 ...

@@ -1,0 +1,124 @@
+---
+# Each case is a mocked cluster state: the variables the role would have, and
+# what its k8s_info tasks would have registered. expect is "pass", or a piece of
+# the failure message the run must stop with. pool, on a passing case, is the
+# pool the role must hand to Helm.
+
+- name: Fresh install, no cloud-in-k8s
+  expect: pass
+  pool: ["10.244.0.0/16"]
+  vars: &fresh
+    cni_cilium_namespace: kube-cilium
+    cni_pod_cidr: 10.244.0.0/16
+    cni_cilium_agents_before: {resources: []}
+    cni_cilium_config_before: {resources: []}
+    cni_cilium_check_reserved_pod_range: false
+    cni_cilium_reserved_pod_range: ""
+
+- name: Cluster on the chart's default pool, range given to the platform
+  expect: pass
+  pool: ["10.0.0.0/8"]
+  vars: &live
+    cni_cilium_namespace: kube-cilium
+    cni_pod_cidr: 10.244.0.0/16
+    cni_cilium_agents_before: {resources: [{kind: DaemonSet}]}
+    cni_cilium_config_before:
+      resources: [{data: {cluster-pool-ipv4-cidr: 10.0.0.0/8, cluster-pool-ipv4-mask-size: "24"}}]
+    cni_cilium_check_reserved_pod_range: true
+    cni_cilium_reserved_pod_range: 10.0.0.0/16
+    cni_cilium_nodes:
+      api_found: true
+      resources:
+        - {metadata: {name: node-a}, spec: {ipam: {podCIDRs: [10.0.0.0/24]}}}
+        - {metadata: {name: node-b}, spec: {ipam: {podCIDRs: [10.0.1.0/24, "fd00::/64"]}}}
+    cni_cilium_k8s_nodes: {resources: [{metadata: {name: node-b}}, {metadata: {name: node-a}}]}
+
+- name: Two pool ranges and another mask are handed back as they are
+  expect: pass
+  pool: ["10.0.0.0/8", "172.16.0.0/12"]
+  vars:
+    <<: *live
+    cni_cilium_config_before:
+      resources: [{data: {cluster-pool-ipv4-cidr: 10.0.0.0/8 172.16.0.0/12, cluster-pool-ipv4-mask-size: "26"}}]
+
+- name: DaemonSet gone, pool still on record
+  expect: pass
+  pool: ["10.0.0.0/8"]
+  vars:
+    <<: *live
+    cni_cilium_agents_before: {resources: []}
+
+- name: Range not given
+  expect: must be the /16 of pod addresses given to the platform
+  vars:
+    <<: *live
+    cni_cilium_reserved_pod_range: ""
+
+- name: Platform told another range
+  expect: Node node-a allocates pods from 10.0.0.0/24, outside 10.244.0.0/16
+  vars:
+    <<: *live
+    cni_cilium_reserved_pod_range: 10.244.0.0/16
+
+- name: Running Cilium without its ConfigMap
+  expect: holds no usable pool
+  vars:
+    <<: *live
+    cni_cilium_config_before: {resources: []}
+
+- name: Running Cilium with a mask that is not a number
+  expect: holds no usable pool
+  vars:
+    <<: *live
+    cni_cilium_config_before:
+      resources: [{data: {cluster-pool-ipv4-cidr: 10.0.0.0/8, cluster-pool-ipv4-mask-size: abc}}]
+
+- name: CiliumNode API not served
+  expect: "found: False"
+  vars:
+    <<: *live
+    cni_cilium_nodes: {api_found: false, resources: []}
+
+- name: A node without a CiliumNode
+  expect: are not exactly the CiliumNodes
+  vars:
+    <<: *live
+    cni_cilium_k8s_nodes: {resources: [{metadata: {name: node-a}}, {metadata: {name: node-b}}, {metadata: {name: node-c}}]}
+
+- name: CiliumNodes without a range, absent, null or empty
+  expect: some have no pod range yet (node-b, node-c, node-d)
+  vars:
+    <<: *live
+    cni_cilium_nodes:
+      api_found: true
+      resources:
+        - {metadata: {name: node-a}, spec: {ipam: {podCIDRs: [10.0.0.0/24]}}}
+        - {metadata: {name: node-b}, spec: {ipam: {}}}
+        - {metadata: {name: node-c}, spec: {ipam: {podCIDRs: null}}}
+        - {metadata: {name: node-d}, spec: {ipam: {podCIDRs: []}}}
+    cni_cilium_k8s_nodes:
+      resources: [{metadata: {name: node-a}}, {metadata: {name: node-b}}, {metadata: {name: node-c}}, {metadata: {name: node-d}}]
+
+- name: Pod CIDR wider than a /8
+  expect: must be an IPv4 network from /8 to /24
+  vars:
+    <<: *fresh
+    cni_pod_cidr: 10.0.0.0/7
+
+- name: Pod CIDR with host bits set
+  expect: must be an IPv4 network from /8 to /24
+  vars:
+    <<: *fresh
+    cni_pod_cidr: 10.244.1.0/16
+
+- name: Pod CIDR with an octet above 255
+  expect: must be an IPv4 network from /8 to /24
+  vars:
+    <<: *fresh
+    cni_pod_cidr: 999.244.0.0/16
+
+- name: Pod CIDR with a leading zero
+  expect: must be an IPv4 network from /8 to /24
+  vars:
+    <<: *fresh
+    cni_pod_cidr: 010.244.0.0/16

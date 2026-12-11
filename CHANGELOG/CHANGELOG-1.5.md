@@ -27,6 +27,11 @@
 - Add a multus role deploying the Multus v4.3.2 thick daemonset from a checksum-pinned manifest, on the image of its release with a 512Mi memory limit, and with namespace isolation on a cluster without Cloud NAT
 - Create the external network of the NAT gateways only from operator-supplied values (--nat-external-cidr, --nat-external-gateway, --nat-external-exclude-ips), which must describe the nodes' own network and are checked before anything is built
 - Add a virtualization role deploying CDI v1.67.0 and KubeVirt v1.10.0 from checksum-pinned release manifests, KubeVirt with DeclarativeHotplugVolumes and without emulation
+- Declare the pod CIDR once (global_k8s_pod_cidr, default 10.244.0.0/16) for kubeadm, Calico, Flannel and Cilium, and refuse a value that is not an IPv4 CIDR
+- Pin Cilium's cluster pool to the pod CIDR on a fresh install, and hand a running Cilium its own pool and mask size back unchanged, saying so when it differs, since changing them re-addresses every pod; refuse to guess when a running Cilium's pool cannot be read
+- Add deploy-to-libvirt --reserved-pod-range, the /16 of pod addresses given to the cloud-in-k8s platform, required by --cloud-in-k8s with Cilium unless --no-pod-range-check is given
+- Fail the cni step, with cloud-in-k8s on, when a node's pod range lies outside that /16, or when not every node's range can be read
+- Add an off-cluster test of the pod CIDR check, the Cilium pool and the node pod range guard (roles/cni/tests/pod-pool/run.sh)
 - Refuse, by an admission policy installed with Multus, pods outside the cloud-in-k8s namespaces that name anything but their own attachments by bare name, replace their default network, or set the Kube-OVN annotations that pick their firewalling, subnet or address, letting Kube-OVN's NAT gateways through
 - Ship an off-cluster check of that policy (roles/multus/tests/networks-policy/run.sh), evaluating it with cel-go against a list of pods
 - Restart the Multus daemons when their namespace isolation setting changes

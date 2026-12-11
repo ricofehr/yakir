@@ -17,6 +17,15 @@ cni_cilium_exclusive_annotation: "yakir.io/cni-exclusive"
 # The Multus daemon an exclusive Cilium must not find on the cluster.
 cni_multus_namespace: "kube-system"
 cni_multus_daemonset: "kube-multus-ds"
+# Pods' addresses. Cilium's cluster pool takes it on a fresh install only: the
+# pool and mask size of a running Cilium must never change.
+cni_pod_cidr: "10.244.0.0/16"
+# Whether to check that every node's pod range lies inside the reserved range.
+cni_cilium_check_reserved_pod_range: false
+# The /16 of pod addresses given to the cloud-in-k8s platform in its
+# compute.reservedRanges (deploy-to-libvirt --reserved-pod-range). Required
+# when the check is on: the run fails while it is empty.
+cni_cilium_reserved_pod_range: ""
 cni_cilium_node_taints: "node.cilium.io/agent-not-ready=true:NoExecute"
 
 cni_flannel_version: "v0.22.0"
