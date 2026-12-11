@@ -26,6 +26,30 @@
       the cluster's volumes, not a directory of the root filesystem. Mount it (see
       the README's bare-metal runbook) and run again. Nothing was changed.
 
+- name: Name the systemd mount unit of the local-path directory
+  ansible.builtin.command:
+    argv: [systemd-escape, --path, --suffix=mount, "{{ baremetal_host_local_path_dir }}"]
+  register: baremetal_host_local_path_mount_unit
+  changed_when: false
+
+- name: Read the unit file behind the local-path mount
+  ansible.builtin.command:
+    argv: [systemctl, show, --property=FragmentPath, --value, "{{ baremetal_host_local_path_mount_unit.stdout }}"]
+  register: baremetal_host_local_path_mount_fragment
+  changed_when: false
+
+# The kubelet and cri-o are made to require this mount: systemd only enforces
+# that for a mount it has a unit for, from fstab or a .mount file. A mount made
+# by hand would not be there after a reboot, and nothing would hold them back.
+- name: Refuse a local-path mount that systemd does not know of
+  ansible.builtin.assert:
+    that: baremetal_host_local_path_mount_fragment.stdout | trim | length > 0
+    fail_msg: >-
+      {{ baremetal_host_local_path_dir }} is mounted, but not from /etc/fstab or a
+      .mount unit ({{ baremetal_host_local_path_mount_unit.stdout }} has no unit file),
+      so it would not come back after a reboot. Add it to /etc/fstab (see the README's
+      bare-metal runbook) and run again. Nothing was changed.
+
 # The netplan file only adds to the interface's existing definition, so the
 # interface must be one netplan already describes, under the matching section.
 - name: Find which netplan section describes the ingress interface

@@ -8,7 +8,9 @@
   ansible.builtin.command: netplan generate
   changed_when: true
 
-- name: Reload systemd so the slices take their new CPU weight
+# The slices take their CPU weight, the kubelet and cri-o their dependency on
+# the volumes' mount; nothing restarts.
+- name: Reload systemd so the drop-ins apply
   become: true
   ansible.builtin.systemd_service:
     daemon_reload: true
