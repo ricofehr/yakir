@@ -1,5 +1,8 @@
 #!/bin/bash -e
 
+# shellcheck source=deploy-lib.sh
+source "$(dirname "$0")/deploy-lib.sh"
+
 # Default parameters value
 declare CNI_PLUGIN="flannel"
 declare CSI_PLUGIN="rook"
@@ -271,96 +274,9 @@ for ip in "$VIP_MANAGERS" "${MANAGER_IP_LIST[@]}" "${NODE_IP_LIST[@]}"; do
   fi
 done
 
-# Prints an IPv4 address as a number; fails on an octet above 255.
-ip_to_int() {
-  local IFS=. octet value=0
-  for octet in $1; do
-    ((10#$octet <= 255)) || return 1
-    value=$((value * 256 + 10#$octet))
-  done
-  echo "$value"
-}
+check_nat_external_network "$VIP_MANAGERS" "${MANAGER_IP_LIST[@]}" "${NODE_IP_LIST[@]}"
 
-# Succeeds when the address is a valid one inside --nat-external-cidr.
-in_nat_external_cidr() {
-  local address
-  address=$(ip_to_int "$1") || return 1
-  (((address & NAT_EXTERNAL_MASK) == NAT_EXTERNAL_NETWORK))
-}
-
-# The external network of the NAT gateways is checked here for the same reason
-# as the off-site store below: its roles run at the very end of the playbook.
-IPV4='[0-9]{1,3}(\.[0-9]{1,3}){3}'
-if [[ -n "$NAT_EXTERNAL_CIDR$NAT_EXTERNAL_GATEWAY$NAT_EXTERNAL_EXCLUDE_IPS" ]]; then
-  if [[ -z "$CLOUD_IN_K8S" ]]; then
-    echo "--nat-external-cidr, --nat-external-gateway and --nat-external-exclude-ips need --cloud-in-k8s"
-    deployhelp
-  fi
-  # Without excluded ranges every address of the network would be handed out.
-  if [[ -z "$NAT_EXTERNAL_CIDR" || -z "$NAT_EXTERNAL_GATEWAY" || -z "$NAT_EXTERNAL_EXCLUDE_IPS" ]]; then
-    echo "the external network needs --nat-external-cidr, --nat-external-gateway and --nat-external-exclude-ips together"
-    deployhelp
-  fi
-  if [[ ! "$NAT_EXTERNAL_CIDR" =~ ^${IPV4}/[0-9]{1,2}$ ]] || ((10#${NAT_EXTERNAL_CIDR#*/} > 32)) \
-     || ! NAT_EXTERNAL_NETWORK=$(ip_to_int "${NAT_EXTERNAL_CIDR%/*}"); then
-    echo "not an IPv4 CIDR: '$NAT_EXTERNAL_CIDR'"
-    deployhelp
-  fi
-  NAT_EXTERNAL_MASK=$(((0xFFFFFFFF << (32 - 10#${NAT_EXTERNAL_CIDR#*/})) & 0xFFFFFFFF))
-  NAT_EXTERNAL_NETWORK=$((NAT_EXTERNAL_NETWORK & NAT_EXTERNAL_MASK))
-  if [[ ! "$NAT_EXTERNAL_GATEWAY" =~ ^${IPV4}$ ]] || ! in_nat_external_cidr "$NAT_EXTERNAL_GATEWAY"; then
-    echo "not an IPv4 address of $NAT_EXTERNAL_CIDR: '$NAT_EXTERNAL_GATEWAY'"
-    deployhelp
-  fi
-  # The whole value at once: checked piece by piece, anything after a newline
-  # would reach ansible-playbook unchecked, as extra variables of its own.
-  IPV4_RANGE="${IPV4}(\.\.${IPV4})?"
-  if [[ ! "$NAT_EXTERNAL_EXCLUDE_IPS" =~ ^${IPV4_RANGE}(,${IPV4_RANGE})*$ ]]; then
-    echo "not a comma separated list of IPv4 addresses or first..last ranges: '$NAT_EXTERNAL_EXCLUDE_IPS'"
-    deployhelp
-  fi
-  IFS=, read -r -a NAT_EXTERNAL_EXCLUDE_LIST <<< "$NAT_EXTERNAL_EXCLUDE_IPS"
-  for range in "${NAT_EXTERNAL_EXCLUDE_LIST[@]}"; do
-    if ! in_nat_external_cidr "${range%%..*}" || ! in_nat_external_cidr "${range##*..}" \
-       || (($(ip_to_int "${range%%..*}") > $(ip_to_int "${range##*..}"))); then
-      echo "not an address or a first..last range of $NAT_EXTERNAL_CIDR: '$range'"
-      deployhelp
-    fi
-  done
-  # The NAT gateways reach the external network through the nodes' interface:
-  # it is the network the nodes are on, or nothing they send would arrive.
-  for ip in "$VIP_MANAGERS" "${MANAGER_IP_LIST[@]}" "${NODE_IP_LIST[@]}"; do
-    if ! in_nat_external_cidr "$ip"; then
-      echo "--nat-external-cidr must be the network the nodes are on: $ip is not in $NAT_EXTERNAL_CIDR"
-      deployhelp
-    fi
-  done
-fi
-
-# The platform is told which pod addresses to keep tenant subnets off; the cni
-# role checks every node's pod range against that same value.
-# The check only exists for Cilium, so are both flags.
-if [[ -n "$RESERVED_POD_RANGE$NO_POD_RANGE_CHECK" ]] \
-   && [[ -z "$CLOUD_IN_K8S" || "$CNI_PLUGIN" != "cilium" ]]; then
-  echo "--reserved-pod-range and --no-pod-range-check need --cloud-in-k8s and -c cilium"
-  deployhelp
-fi
-if [[ -n "$RESERVED_POD_RANGE" && -n "$NO_POD_RANGE_CHECK" ]]; then
-  echo "--reserved-pod-range and --no-pod-range-check exclude each other"
-  deployhelp
-fi
-if [[ -n "$CLOUD_IN_K8S" && "$CNI_PLUGIN" == "cilium" && -z "$RESERVED_POD_RANGE$NO_POD_RANGE_CHECK" ]]; then
-  echo "--cloud-in-k8s with -c cilium needs --reserved-pod-range, the pod range given to the platform"
-  deployhelp
-fi
-# No leading zeros: the platform may read 010 as octal.
-OCTET='(0|[1-9][0-9]{0,2})'
-if [[ -n "$RESERVED_POD_RANGE" ]] \
-   && { [[ ! "$RESERVED_POD_RANGE" =~ ^${OCTET}\.${OCTET}\.0\.0/16$ ]] \
-        || ! ip_to_int "${RESERVED_POD_RANGE%/*}" > /dev/null; }; then
-  echo "not a /16 such as 10.244.0.0/16: '$RESERVED_POD_RANGE'"
-  deployhelp
-fi
+check_reserved_pod_range
 
 # Check the off-site store's files here, before anything is built. The gitops
 # role is the very last thing the playbook runs, so a typo in a path or a

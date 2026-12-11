@@ -1,0 +1,133 @@
+---
+
+- name: Refuse a run without an ingress address or interface
+  ansible.builtin.assert:
+    that:
+      - baremetal_host_ingress_ip | length > 0
+      - baremetal_host_ingress_interface | length > 0
+    fail_msg: >-
+      baremetal_host_ingress_ip and baremetal_host_ingress_interface must both be
+      set (deploy-to-baremetal --ingress-ip and --ingress-interface).
+
+- name: Refuse an ingress interface the host does not have
+  ansible.builtin.assert:
+    that: baremetal_host_ingress_interface in ansible_facts['interfaces']
+    fail_msg: >-
+      The host has no interface '{{ baremetal_host_ingress_interface }}'
+      (it has {{ ansible_facts['interfaces'] | sort | join(', ') }}). Nothing was changed.
+
+- name: Refuse a local-path directory that is not a mounted filesystem
+  ansible.builtin.assert:
+    that: >-
+      ansible_facts['mounts'] | selectattr('mount', 'equalto', baremetal_host_local_path_dir)
+      | list | length > 0
+    fail_msg: >-
+      {{ baremetal_host_local_path_dir }} must be a mounted filesystem dedicated to
+      the cluster's volumes, not a directory of the root filesystem. Mount it (see
+      the README's bare-metal runbook) and run again. Nothing was changed.
+
+# The netplan file only adds to the interface's existing definition, so the
+# interface must be one netplan already describes, under the matching section.
+- name: Find which netplan section describes the ingress interface
+  ansible.builtin.set_fact:
+    baremetal_host_netplan_section: >-
+      {{ {'bridge': 'bridges', 'ether': 'ethernets'}.get(
+           ansible_facts[baremetal_host_ingress_interface | replace('-', '_')]['type'], '') }}
+
+- name: Refuse an ingress interface that is neither a bridge nor an ethernet
+  ansible.builtin.assert:
+    that: baremetal_host_netplan_section | length > 0
+    fail_msg: >-
+      {{ baremetal_host_ingress_interface }} is of type
+      '{{ ansible_facts[baremetal_host_ingress_interface | replace('-', '_')]['type'] }}':
+      only a bridge or an ethernet interface can take the ingress address. Nothing was changed.
+
+- name: Read the netplan definition of the ingress interface
+  become: true
+  ansible.builtin.command:
+    argv: [netplan, get, "{{ baremetal_host_netplan_section }}.{{ baremetal_host_ingress_interface }}"]
+  register: baremetal_host_netplan_definition
+  changed_when: false
+
+- name: Read whether networkd manages the ingress interface
+  ansible.builtin.command:
+    argv: [networkctl, list, --no-legend, --no-pager, "{{ baremetal_host_ingress_interface }}"]
+  register: baremetal_host_networkd_link
+  changed_when: false
+  failed_when: false
+
+# The address is applied by reloading networkd: a link NetworkManager owns, or
+# one netplan does not describe, would not take it, or would get a second,
+# conflicting configuration.
+- name: Refuse an ingress interface that netplan and networkd do not manage
+  ansible.builtin.assert:
+    that:
+      - baremetal_host_netplan_definition.stdout | trim not in ['', 'null']
+      - baremetal_host_networkd_link.rc == 0
+      - "'configured' in baremetal_host_networkd_link.stdout.split()"
+    fail_msg: >-
+      {{ baremetal_host_ingress_interface }} must be described in netplan under
+      {{ baremetal_host_netplan_section }} and configured by systemd-networkd
+      (networkctl says: '{{ baremetal_host_networkd_link.stdout | trim }}'). Nothing was changed.
+
+- name: List the TCP ports listening on the host
+  become: true
+  ansible.builtin.command:
+    argv: [ss, -Htlnp]
+  register: baremetal_host_listeners
+  changed_when: false
+
+# ss prints '*' for a dual-stack IPv6 socket, which holds the port on every
+# IPv4 address too, and '[::]' for an IPv6-only one, which does not.
+- name: Find other processes holding the node's ports on the ingress address
+  ansible.builtin.set_fact:
+    baremetal_host_port_conflicts: >-
+      {%- set conflicts = [] -%}
+      {%- for line in baremetal_host_listeners.stdout_lines -%}
+      {%-   set fields = line.split() -%}
+      {%-   set local = fields[3] | default('') -%}
+      {%-   set address = local.rpartition(':')[0].split('%')[0] -%}
+      {%-   set port = local.rpartition(':')[2] | int(default=0) -%}
+      {%-   set owner = baremetal_host_ingress_ports.get(port, '') -%}
+      {%-   if owner and address in ['0.0.0.0', '*', baremetal_host_ingress_ip]
+               and ('"' ~ owner ~ '"') not in line -%}
+      {%-     set _ = conflicts.append(local ~ ' ' ~ (fields[5:] | join(' '))) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ conflicts }}
+
+- name: Refuse ports the node needs that another process holds
+  ansible.builtin.assert:
+    that: baremetal_host_port_conflicts | length == 0
+    fail_msg: >-
+      These listeners hold ports the node needs on {{ baremetal_host_ingress_ip }}:
+      {{ baremetal_host_port_conflicts | join('; ') }}. Bind them to the host's own
+      address instead of every address (see the README's bare-metal runbook).
+      Nothing was changed.
+
+- name: Install arping to detect another machine answering on the ingress address
+  become: true
+  ansible.builtin.apt:
+    name: iputils-arping
+    state: present
+  when: baremetal_host_ingress_ip not in ansible_facts['all_ipv4_addresses']
+
+# Duplicate address detection: arping -D exits 1 when someone answers.
+- name: Look for another machine answering on the ingress address
+  become: true
+  ansible.builtin.command:
+    argv: [arping, -D, -c, "2", -w, "3", -I, "{{ baremetal_host_ingress_interface }}", "{{ baremetal_host_ingress_ip }}"]
+  register: baremetal_host_arping
+  changed_when: false
+  failed_when: baremetal_host_arping.rc not in [0, 1]
+  when: baremetal_host_ingress_ip not in ansible_facts['all_ipv4_addresses']
+
+- name: Refuse an ingress address another machine already uses
+  ansible.builtin.assert:
+    that: baremetal_host_arping.rc == 0
+    fail_msg: >-
+      {{ baremetal_host_ingress_ip }} already answers on the network from another
+      machine. Pick a free address for --ingress-ip. Nothing was changed.
+  when: baremetal_host_ingress_ip not in ansible_facts['all_ipv4_addresses']
+
+...

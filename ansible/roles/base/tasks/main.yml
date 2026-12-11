@@ -19,5 +19,6 @@
 
 - name: Set user properties
   ansible.builtin.import_tasks: user.yml
+  when: not base_shared_host | bool
 
 ...

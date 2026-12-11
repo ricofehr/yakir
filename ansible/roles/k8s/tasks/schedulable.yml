@@ -1,0 +1,22 @@
+---
+
+# kubeadm init leaves the taint off when told so; this also clears it on a node
+# initialised before, or after someone put it back.
+- name: Read the control-plane taint of {{ inventory_hostname }}
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - get
+      - node
+      - "{{ inventory_hostname }}"
+      - --output=jsonpath={.spec.taints[?(@.key=="node-role.kubernetes.io/control-plane")].effect}
+  register: k8s_controlplane_taint
+  changed_when: false
+
+- name: Remove the control-plane taint so the only node runs the workloads
+  ansible.builtin.command:
+    argv: [kubectl, taint, node, "{{ inventory_hostname }}", "node-role.kubernetes.io/control-plane:NoSchedule-"]
+  when: "'NoSchedule' in k8s_controlplane_taint.stdout.split()"
+  changed_when: true
+
+...

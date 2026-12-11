@@ -1,0 +1,30 @@
+---
+
+# Persistent: netplan merges it into the interface's own definition at the next
+# boot. Applied now by adding the address to the running link instead of
+# reloading networkd, which would reconfigure the link and could restart its
+# DHCP client, so the host's own address never stops answering.
+- name: Declare the ingress address in netplan, next to the interface's own addresses
+  become: true
+  ansible.builtin.template:
+    src: netplan-ingress.yaml.j2
+    dest: "{{ baremetal_host_netplan_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Generate the networkd configuration from netplan
+
+- name: Read the addresses of {{ baremetal_host_ingress_interface }}
+  ansible.builtin.command:
+    argv: [ip, -4, -o, addr, show, dev, "{{ baremetal_host_ingress_interface }}"]
+  register: baremetal_host_addresses
+  changed_when: false
+
+- name: Add the ingress address to the running interface
+  become: true
+  ansible.builtin.command:
+    argv: [ip, addr, add, "{{ baremetal_host_ingress_ip }}/32", dev, "{{ baremetal_host_ingress_interface }}"]
+  when: (' ' ~ baremetal_host_ingress_ip ~ '/') not in baremetal_host_addresses.stdout
+  changed_when: true
+
+...

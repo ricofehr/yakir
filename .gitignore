@@ -23,6 +23,7 @@ ansible/playbook.retry
 # ansible inventory
 ansible/inventory
 ansible/tfinventory
+ansible/baremetalinventory
 
 # env files
 ansible/sizing_vars.yml

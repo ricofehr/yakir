@@ -38,6 +38,7 @@
 - Ship an off-cluster check of that policy (roles/multus/tests/networks-policy/run.sh), evaluating it with cel-go against a list of pods
 - Restart the Multus daemons when their namespace isolation setting changes
 - Admit the cloud-in-k8s namespace as a destination of the ai-factory AppProject when the switch is on, create it at Pod Security baseline, and accept the cloud-in-k8s repository as a second source of the project
+- Add a third deployment path, deploy-to-baremetal: one all-in-one node on an existing, shared Ubuntu host, with the ingress address added beside the host's own, local-path as the default StorageClass instead of Rook, a schedulable control plane, kubelet reservations and host slice CPU weights, additive ufw rules, host-safe base and hardening profiles, GitLab's objects on the existing S3 server, CDI's local-path StorageProfile (ReadWriteOnce Filesystem, copy clones) with cloud-in-k8s, and --reserved-pod-range / --no-pod-range-check as on deploy-to-libvirt; the address and reserved-range checks of deploy-to-libvirt move to a shared deploy-lib.sh
 
 ### Bug Fix
 

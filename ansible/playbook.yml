@@ -5,6 +5,12 @@
     - nodes
   strategy: linear
   roles:
+    # Bare metal only, first: its checks fail before anything changes on the
+    # shared host; then it adds the ingress address, firewall rules and CPU
+    # weights the node needs there.
+    - role: baremetal_host
+      tags: ["core", "baremetal"]
+      when: global_baremetal | bool
     - role: internal_repos
       tags: ["core"]
     - role: base
@@ -26,6 +32,8 @@
       tags: ["controlplane"]
     - role: keepalived
       tags: ["controlplane"]
+      # A single bare-metal host has nothing to fail over to.
+      when: not global_baremetal | bool
     - role: k8s
       tags: ["controlplane"]
     - role: haproxy

@@ -34,6 +34,7 @@ global_kube_ovn_version: "v1.17.2"
 global_multus_version: "v4.3.2"
 global_cdi_version: "v1.67.0"
 global_kubevirt_version: "v1.10.0"
+global_local_path_version: "v0.0.38"
 
 global_linux_arch: "amd64"
 global_managers_group_name: "managers"
@@ -57,7 +58,7 @@ global_cert_issuer: "{{ global_cert_manager_selfsigned_issuer }}"
 # other global settings
 global_domain: k8s.local
 global_persistence_disk: "{{ sizing_persistence_disk }}"
-global_storage_class: "rook-ceph-block"
+global_storage_class: "{{ 'local-path' if global_baremetal | bool else 'rook-ceph-block' }}"
 global_k8s_managers: "{{ sizing_k8s_managers }}"
 global_k8s_nodes: "{{ sizing_k8s_nodes }}"
 global_cluster_sizing: "{{ sizing_cluster_sizing }}"
@@ -71,6 +72,13 @@ global_man01_ip: "{{ global_k8s_managers[0]['ip'] }}"
 global_tracing_enabled: "{{ global_cluster_sizing == 'large' }}"
 global_tracing_namespace: "kube-tracing"
 global_otlp_grpc_endpoint: "otel-collector.{{ global_tracing_namespace }}.svc.cluster.local:4317"
+
+# Bare metal: one switch, passed by deploy-to-baremetal, for a single all-in-one
+# node installed straight on a shared Ubuntu host. Every difference from the VM
+# paths is derived from it in group_vars; roles only see their own variables.
+global_baremetal: false
+# Where local-path keeps volumes on bare metal. It must be a mountpoint.
+global_local_path_dir: "/opt/k8s-pvs"
 
 # cloud-in-k8s prerequisites: one switch for everything that platform needs from
 # the cluster to serve networks, disks and instances - a primary CNI that shares

@@ -1,0 +1,126 @@
+---
+
+- name: Read GitLab's backup passphrase on the controller
+  ansible.builtin.set_fact:
+    gitops_gitlab_backup_passphrase: "{{ lookup('file', gitops_gitlab_backup_passphrase_file) | trim }}"
+  no_log: true
+
+- name: Check the backup passphrase file is not empty
+  ansible.builtin.assert:
+    that: gitops_gitlab_backup_passphrase | length > 0
+    fail_msg: >-
+      {{ gitops_gitlab_backup_passphrase_file }} must not be empty.
+    quiet: true
+
+- name: Look up the existing off-site credentials
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ gitops_gitlab_backup_secret }}"
+    namespace: "{{ gitops_gitlab_namespace }}"
+  register: gitops_gitlab_backup_lookup
+  no_log: true
+
+# Generated once per cluster and reused. A rebuilt cluster generates a new
+# one, and the user step below re-sets it on MinIO, so the old cluster's key
+# stops working and nothing is done by hand.
+- name: Settle the GitLab user's MinIO secret
+  ansible.builtin.set_fact:
+    gitops_gitlab_backup_secret_is_new: "{{ 'secret-key' not in stored }}"
+    gitops_gitlab_backup_user_secret: >-
+      {{ (stored['secret-key'] | b64decode) if 'secret-key' in stored
+         else lookup('community.general.random_string', length=40, special=false) }}
+  vars:
+    stored: "{{ (gitops_gitlab_backup_lookup.resources | first | default({})).data | default({}) }}"
+  no_log: true
+
+- name: Render the bucket policy and lifecycle on the controller
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ gitops_mc_dir.path }}/{{ item }}"
+    mode: "0600"
+  loop:
+    - gitlab-backup-writer.json
+    - gitlab-backups-lifecycle.json
+  delegate_to: localhost
+  run_once: true
+
+- name: Write the GitLab user's secret for mc to read on stdin
+  ansible.builtin.copy:
+    content: "{{ gitops_gitlab_backup_user_secret }}"
+    dest: "{{ gitops_mc_dir.path }}/offsite-user-secret"
+    mode: "0600"
+  delegate_to: localhost
+  run_once: true
+  no_log: true
+
+# Each step is idempotent. The bucket is created with object lock and a
+# default GOVERNANCE retention as long as the lifecycle keeps archives: the
+# GitLab user cannot delete, and cannot purge an archive by overwriting it
+# either, since the old version stays locked. Object lock can only be chosen
+# when the bucket is created, hence the check. ilm import replaces the
+# lifecycle (rule add would stack a duplicate on every replay), policy
+# create updates, user add re-sets the secret.
+- name: Configure the bucket and the GitLab user on MinIO
+  ansible.builtin.shell: |
+    set -euo pipefail
+    mc() { "{{ gitops_mc_dir.path }}/mc" --config-dir "{{ gitops_mc_dir.path }}/config" "$@"; }
+    bucket="offsite/{{ gitops_gitlab_backup_bucket }}"
+    # mc treats an alias it cannot resolve as a local path and would create
+    # directories on the controller; make sure the admin alias reaches MinIO.
+    mc admin info offsite >/dev/null
+    mc mb --ignore-existing --with-lock "$bucket"
+    if ! mc retention info --default "$bucket" >/dev/null 2>&1; then
+      echo "$bucket exists without object lock; it can only be enabled at creation" >&2
+      exit 1
+    fi
+    mc retention set --default GOVERNANCE "{{ gitops_gitlab_backup_retention_days }}d" "$bucket"
+    mc ilm import "$bucket" < "{{ gitops_mc_dir.path }}/gitlab-backups-lifecycle.json"
+    mc admin policy create offsite gitlab-backup-writer "{{ gitops_mc_dir.path }}/gitlab-backup-writer.json"
+    # A secret new to this cluster for a user that already exists means
+    # another cluster held it: it is about to lose access.
+    if {{ gitops_gitlab_backup_secret_is_new | bool | ternary('true', 'false') }} \
+       && mc admin user info offsite "{{ gitops_gitlab_backup_user }}" >/dev/null 2>&1; then
+      echo "TAKEOVER"
+    fi
+    mc admin user add offsite "{{ gitops_gitlab_backup_user }}" < "{{ gitops_mc_dir.path }}/offsite-user-secret"
+    if ! mc admin policy entities offsite --user "{{ gitops_gitlab_backup_user }}" \
+         | grep -qw gitlab-backup-writer; then
+      mc admin policy attach offsite gitlab-backup-writer --user "{{ gitops_gitlab_backup_user }}"
+    fi
+  args:
+    executable: /bin/bash
+  register: gitops_offsite_setup
+  delegate_to: localhost
+  run_once: true
+  # user add re-sets the secret on every run, by design.
+  changed_when: true
+
+- name: Warn that another cluster's backup key was revoked
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: the MinIO user {{ gitops_gitlab_backup_user }} already existed and this
+      cluster had no stored key for it, so its secret was re-set. Any other cluster
+      still using it (an earlier build, or a second cluster pointed at the same MinIO)
+      has just lost access to {{ gitops_gitlab_backup_bucket }}. Expected after a
+      rebuild; investigate otherwise.
+  when: "'TAKEOVER' in gitops_offsite_setup.stdout"
+
+- name: Store the off-site credentials for GitLab's backup mirror
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ gitops_gitlab_backup_secret }}"
+        namespace: "{{ gitops_gitlab_namespace }}"
+      type: Opaque
+      stringData:
+        endpoint: "{{ backup_s3_url }}"
+        access-key: "{{ gitops_gitlab_backup_user }}"
+        secret-key: "{{ gitops_gitlab_backup_user_secret }}"
+        crypt-passphrase: "{{ gitops_gitlab_backup_passphrase }}"
+  no_log: true
+
+...

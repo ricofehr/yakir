@@ -1,0 +1,8 @@
+---
+
+# vm: a disposable cluster VM, hardened in full (boot loader, interface names,
+# sshd_config replaced). baremetal: a shared host, where only what cannot break
+# its other services is applied.
+linux_hardening_profile: vm
+
+...

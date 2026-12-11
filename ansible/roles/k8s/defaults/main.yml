@@ -15,6 +15,20 @@ k8s_kubernetes_python_version: "25.0.0"
 k8s_metric_server_version: "v0.6.1"
 k8s_pod_cidr: "10.244.0.0/16"
 
+# Without workers the control plane carries the workloads: no NoSchedule taint.
+k8s_controlplane_schedulable: false
+# kubelet systemReserved / evictionHard; empty keeps the kubelet defaults.
+k8s_system_reserved: {}
+k8s_eviction_hard: {}
+# The loopback kubectl proxy service on the managers.
+k8s_kubeproxy_enabled: true
+# True on a host that is not the cluster's alone: /etc/hosts only gets the
+# control-plane entry, its other lines (localhost aliases, the host's own name)
+# stay as they are.
+k8s_shared_host: false
+# kube-proxy nodePortAddresses; empty keeps NodePorts on every node address.
+k8s_nodeport_addresses: []
+
 k8s_metric_repo: https://github.com/kubernetes-sigs/metrics-server
 
 ...

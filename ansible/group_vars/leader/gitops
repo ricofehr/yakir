@@ -13,5 +13,8 @@ gitops_cnpg_version: "{{ global_cnpg_version }}"
 gitops_tracing_enabled: "{{ global_tracing_enabled }}"
 gitops_otlp_grpc_endpoint: "{{ global_otlp_grpc_endpoint }}"
 gitops_cloud_in_k8s_enabled: "{{ global_cloud_in_k8s_enabled }}"
+# Where GitLab keeps its objects: Rook buckets, or the S3 server behind
+# --backup-server on bare metal, which has no Rook.
+gitops_gitlab_object_store: "{{ 'external' if global_baremetal | bool else 'rook' }}"
 
 ...

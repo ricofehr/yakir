@@ -1,0 +1,39 @@
+---
+
+# The second address of the host: Kubernetes API endpoint and HAProxy's listen
+# address. The host's main address stays with the services already on it.
+baremetal_host_ingress_ip: ""
+# The host interface it is added to (a netplan bridge or ethernet).
+baremetal_host_ingress_interface: ""
+# Comma separated networks allowed to reach the API (6443) and Git over SSH
+# (2222) on the ingress address when ufw is active. 80/443 are open to all.
+baremetal_host_ingress_allow_cidrs: ""
+baremetal_host_local_path_dir: "/opt/k8s-pvs"
+# Sources admitted to the host itself when ufw is active: pods reach the API
+# server and the host's services through its INPUT chain. group_vars passes
+# global_k8s_pod_cidr.
+baremetal_host_pod_cidrs:
+  - "10.244.0.0/16"
+# The host's TCP ports pods may reach, and only these: the API, the kubelet
+# (metrics-server), node-exporter (hostNetwork, scraped by Prometheus), and the
+# host's web server (the S3 endpoint behind --backup-server). Add any other
+# host service the cluster needs.
+baremetal_host_pod_ports: ["6443", "10250", "9100", "80", "443"]
+baremetal_host_netplan_file: "/etc/netplan/60-yakir-ingress.yaml"
+# Ports the node takes on the ingress address, and the only process allowed to
+# hold each of them on it or on every address.
+baremetal_host_ingress_ports:
+  80: haproxy
+  443: haproxy
+  2222: haproxy
+  6443: kube-apiserver
+# CPU weight of the host's system and user slices. The kubelet gives the pods'
+# slice a weight sized from allocatable CPU (around 900 for 24 allocatable cores) and
+# rewrites it at runtime; 2000 keeps the host ahead under contention, about 2:1,
+# without capping pods when the CPU is idle.
+baremetal_host_slice_cpu_weight: 2000
+baremetal_host_slices:
+  - system.slice
+  - user.slice
+
+...

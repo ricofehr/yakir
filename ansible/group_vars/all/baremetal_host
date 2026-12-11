@@ -1,0 +1,11 @@
+---
+
+baremetal_host_ingress_ip: "{{ global_controlplane_endpoint_ip }}"
+baremetal_host_local_path_dir: "{{ global_local_path_dir }}"
+# Sources the host firewall admits: the pod CIDR (kubeadm's podSubnet) and, with
+# the cloud-in-k8s prerequisites, Kube-OVN's join network (kube_ovn_join_cidr),
+# through which the node reaches its pods on ovn0.
+baremetal_host_pod_cidrs: >-
+  {{ [global_k8s_pod_cidr] + (['100.64.0.0/16'] if global_cloud_in_k8s_enabled | bool else []) }}
+
+...

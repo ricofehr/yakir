@@ -15,6 +15,10 @@ Can be deployed on KVM hypervisor with Terraform
 - Need a dhcp serveur configured with 8 VMs MAC/IP associations : 3 managers and 5 nodes
 - Use of 36 vcpus (fit to ~10 real cpu cores), 64Go RAM, and 1To of disk
 
+Can be deployed straight on an Ubuntu host, as one all-in-one node (see [Bare-metal deployment](#bare-metal-deployment))
+- No VM: the whole host's CPU and RAM go to the cluster and the services already on the host
+- Needs a second address on the host's network and a dedicated filesystem for volumes
+
 ## Repository structure
 
 ```
@@ -27,13 +31,14 @@ yakir/
     +---collections/        Folder where collections are downloaded from ansible-galaxy command
     +---inventories/        Inventory files, scoped about small, medium, larger targeted form factor
     +---roles/              Ansible roles folder
+        +---baremetal_host  Bare metal only: checks the shared host, adds the ingress address, opens ufw for the cluster, raises the host slices' CPU weight
         +---backup          Deploy velero chart helm, install velero cli command on manager1, and configure a daily backup which post on external S3 bucket
         +---base            Prerequisites for the Linux OS : global attributes (locale, hostname, time, swap usage, ...), user management, system packages
         +---bench           Launch, display, and save a kube-bench analysis
         +---cert_manager    Deploy certificate-manager helm chart and define Issuers for both letsencrypt and autosigned type
         +---cni             Manage network plugins for Kubernetes : Flannel, Cilium, Calico
         +---crio            Manage container engine installation, and the AppArmor profile rootless BuildKit uses
-        +---csi             Manage storage plugins for Kubernetes : Rook or Cinder
+        +---csi             Manage storage plugins for Kubernetes : Rook, or local-path on bare metal
         +---gitops          Deploy Argo CD and the CloudNativePG operator, and register the ai-factory root application (skipped unless --gitops-repo is set)
         +---haproxy         Install and configure haproxy on each manager nodes : expose https (port 443) of the cluster and route traffic to ingress controller
         +---helm            Install helm command and add global helm repositories
@@ -55,6 +60,8 @@ yakir/
 +--tf/                      Terraform folder which contains HCL provisioning tasks
     +---libvirt/            HCL instructions for provisioning VMs and resources on KVM as prerequisites for k8s installation
 +--vagrantfiles/            Deployment flavors vagrantfile for small, medium, large scopes
+deploy-lib.sh               Address checks shared by the deploy scripts
+deploy-to-baremetal         Script for installation on an existing Ubuntu host, as one all-in-one node (See options below on this page)
 deploy-to-libvirt           Script for installation on a lived KVM with Terraform (See options below on this page)
 requirements.txt            Python requirements for ansible installation
 up                          Script for local installation with Vagrant (See options below on this page)
@@ -322,6 +329,179 @@ until they are rebuilt. Check with:
 ```bash
 kubectl -n kube-cilium get configmap cilium-config -o jsonpath='{.data.cluster-pool-ipv4-cidr}'
 ```
+
+## Bare-metal deployment
+
+`deploy-to-baremetal` installs the cluster straight on an existing Ubuntu host, as a single
+node that is control plane and worker at once. Nothing is provisioned: the host keeps its
+hostname, its accounts and the services it already runs, and the cluster takes what they
+leave. Compared to the 8-VM topology this saves eight guest kernels, eight copies of every
+per-node daemon, a three-member etcd and a Ceph cluster.
+
+What changes compared to the VM paths (one switch, `global_baremetal`, set by the script):
+
+- **Addresses**: a second address of the host's network, `--ingress-ip`, is added to
+  `--ingress-interface`: live with `ip addr add`, and persistently as a `/32` in
+  `/etc/netplan/60-yakir-ingress.yaml` (rendered with `netplan generate`; never `netplan
+  apply` or a networkd reload, which may re-create or reconfigure the link and restart its
+  DHCP client). It is the Kubernetes API endpoint and HAProxy's listen address for 80, 443
+  and 2222. The host's main address stays with the services already on it. No keepalived.
+  The ingress NodePorts answer on the loopback only, where HAProxy reaches them, so nothing
+  gets past the firewall rules below through them.
+- **Storage**: [local-path](https://github.com/rancher/local-path-provisioner), the default
+  StorageClass, keeps volumes as directories under `--local-path-dir` (default
+  `/opt/k8s-pvs`), which must be a mounted filesystem; its root is made `root:root 0700`, as every volume
+  directory under it is world-writable. No Rook, no Ceph. Monitoring, logs and
+  traces use it too. With `--cloud-in-k8s`, CDI's StorageProfile is local-path's
+  (`ReadWriteOnce` Filesystem, volumes cloned by copy), so machines cannot live-migrate.
+- **Scheduling**: the control-plane node carries no `NoSchedule` taint; the taint is removed
+  again on every run.
+- **Sizing**: the `large` component set by default (`--sizing medium` or `small` apply the
+  same gates as the VM sizings).
+- **CPU and memory**: the kubelet reserves 2 CPU and 8Gi for the host (`systemReserved`):
+  the pods' cgroup is capped as a group at capacity minus that, and pods are evicted before
+  the host's share is touched. Host processes are not capped. For CPU there is no cap, only
+  weight: the kubelet gives the pods' slice a weight sized from allocatable CPU (about 1000
+  for 24 allocatable cores), so `system.slice` and `user.slice` get `CPUWeight=2000`. Under
+  contention the host's services win about 2:1; idle CPU stays available to pods.
+- **Host-safe roles**: `base` leaves the hostname, timezone, the login user's shell,
+  password and sudoers, and the global SSH client configuration alone. `k8s` only adds the
+  `control-plane` line to `/etc/hosts`, and backs up `~/.kube/config` before replacing it
+  with the cluster's admin kubeconfig. `linux_hardening` runs its `baremetal` profile: no
+  grub change, interface rename or reboot; SSH hardening as a drop-in
+  (`/etc/ssh/sshd_config.d/10-yakir.conf`) that keeps forwarding and the host's listen
+  addresses, checked with `sshd -T` to refuse passwords and root logins (removed again if
+  another file overrides it); IPv6 and its autoconfiguration stay on, `pid_max` stays the
+  kernel's, and reverse-path filtering is loose. sudo and su are not restricted to a `wheel`
+  group (Ubuntu has none), and the host keeps its own password hashing. On every path, a
+  PAM rule is written only where the host ships its module, under its own `YAKIR` marker.
+- **Still applied to the host**, as on the VMs: swap is turned off and its `/etc/fstab`
+  lines removed (the kubelet needs it), and the `kubernetes` Python package is installed
+  with pip into the SSH user's `~/.local`.
+- **Firewall**: when ufw is active, rules are added (never reset): pods
+  (`global_k8s_pod_cidr`, plus Kube-OVN's join network with `--cloud-in-k8s`) reach the host's
+  ports 6443, 10250, 9100, 80 and 443 only (`baremetal_host_pod_ports`) and go out through
+  it; pod source addresses arriving on `--ingress-interface` are refused first; 80/443 on the
+  ingress address are open to everyone, 6443 and 2222 on the ingress address to
+  `--ingress-allow-cidrs` only. Every CNI plugin takes pod addresses from that range on a
+  fresh install (see [where pods get their addresses](#where-pods-get-their-addresses)).
+- **No `kubectl proxy` service**: its unauthenticated cluster-admin endpoint on the loopback
+  would be open to every local process of a shared host. Use the admin kubeconfig.
+- **GitLab's objects** live on the S3 server behind `--backup-server`, so `--gitops-repo`
+  needs `--backup-server` and `--minio-admin-credentials-file` (see
+  [GitLab's object storage on bare metal](#gitlabs-object-storage-on-bare-metal)).
+
+### Prerequisites
+
+- Ubuntu with netplan rendered by systemd-networkd, and the ingress interface (a bridge or
+  an ethernet) described in netplan.
+- A free address of the same network for `--ingress-ip`. The run checks nothing answers on
+  it.
+- A filesystem dedicated to the cluster's volumes, mounted at `--local-path-dir`. The run
+  refuses a plain directory of the root filesystem.
+- Ports 80, 443, 2222 and 6443 free on the ingress address: a web server already on the host
+  must listen on the host's own address (`listen 192.0.2.10:443`), not on every address. An
+  IPv6-only listener (`[::]:443`, nginx's default `ipv6only=on`) is fine. The run names any
+  process in the way before changing anything.
+- An SSH user with sudo rights. Add `--ask-become-pass` if its sudo asks for a password.
+- Keep `--apt-repository-mirror` off on a host using deb822 sources: that option rewrites
+  `/etc/apt/sources.list`.
+
+### Options
+
+```bash
+./deploy-to-baremetal -h
+Usage: ./deploy-to-baremetal [options]
+--host-ip xxxx                    the host's current address, reached over SSH, default is 192.0.2.10
+--ingress-ip xxxx                 a second, free address of the same network, default is 192.0.2.250
+--ingress-interface xxxx          the host interface (netplan bridge or ethernet) taking the ingress address, default is br0
+--ingress-allow-cidrs a,b         networks allowed to reach the API and Git over SSH when ufw is active, default is 192.0.2.0/24
+--local-path-dir xxxx             mounted filesystem holding the cluster's volumes (local-path), default is /opt/k8s-pvs
+--sizing xxxx                     component set, choices are small / medium / large, default is large
+--ssh-user xxxx                   user Ansible connects as (sudo rights needed), default is $USER
+--ssh-key xxxx                    private key for that user, default is ssh's own choice
+--ask-become-pass                 prompt for the sudo password, when the user's sudo asks for one
+```
+
+Every other option (`-c`, `--kube-domain`, the mirrors, `--cert-issuer-type`, `--backup-*`,
+`--gitops-*`, `--llama-api-key`, `--github-token`, `--gitlab-backup-passphrase-file`,
+`--minio-admin-credentials-file`, `--cloud-in-k8s`, the `--nat-external-*` flags,
+`--reserved-pod-range`, `--no-pod-range-check`,
+`--ansible-path`, `--ansible-tags`) means what it means for `deploy-to-libvirt`. The NAT
+network must contain the host and ingress addresses, and the NAT gateways attach through
+`--ingress-interface`.
+
+Example
+```bash
+./deploy-to-baremetal -c cilium \
+      --host-ip 192.0.2.10 --ingress-ip 192.0.2.250 --ingress-interface br0 \
+      --ingress-allow-cidrs 192.0.2.0/24,198.51.100.0/24 \
+      --kube-domain k8s.mydomain.io --cert-issuer-type letsencrypt-prod \
+      --backup-server https://s3.mydomain.io \
+      --backup-access-key velero --backup-access-secret xxxx \
+      --gitops-repo git@github.com:me/ai-factory.git --gitops-ssh-key ~/.ssh/ai-factory \
+      --minio-admin-credentials-file ~/.secrets/minio-admin.yml \
+      --gitlab-backup-passphrase-file ~/.secrets/gitlab-backup.passphrase
+```
+
+Replaying roles on the live node works as on the VM paths, with `--ansible-tags`. The
+kubelet reservations and the NodePort addresses are read at `kubeadm init` only: changing
+them afterwards needs a rebuild.
+
+### Caveats
+
+- **The disk or striped array behind `--local-path-dir` is every volume**: losing it loses every
+  PV. Velero, when configured, is the backup.
+- **One S3 server holds GitLab's objects and their off-site copies**: losing it loses both.
+  The off-site bucket keeps its object lock.
+- **No high availability**: upgrades and host reboots take the whole cluster down.
+- Container images live on the root filesystem (`/var/lib/containers`); the kubelet's
+  `nodefs`/`imagefs` eviction thresholds protect the host.
+- With `--cloud-in-k8s`, Kube-OVN loads Open vSwitch and adds `ovn0` and iptables rules on the
+  host itself. Removing it follows [Reverting](#reverting), then a reboot.
+
+### Moving off a libvirt cluster
+
+The cluster is rebuilt from scratch (yakir, then Argo CD from the GitOps repository) rather
+than restored with Velero: Velero would have to remap Rook StorageClasses and bucket claims
+that local-path cannot provide, and it would fight Argo CD. Only hand-seeded secrets need
+carrying over. On the KVM host:
+
+1. Export the hand-seeded Secret values worth keeping (tokens outside clients use, for
+   example) with `kubectl get secret -n <namespace> <name> -o yaml`, and store them outside
+   the repository.
+2. Destroy the VMs (`terraform destroy` in `tf/libvirt`), then purge the libvirt and QEMU
+   packages.
+3. If the VM images sat on a filesystem of their own (under libvirt's default
+   `/var/lib/libvirt` below), reuse it for the volumes: drop any mount dependency on it,
+   unmount it, point its `/etc/fstab` entry (same UUID) at the new mountpoint, mount it there,
+   empty it, and remove the old mountpoint directory. Otherwise mount another dedicated
+   filesystem at `--local-path-dir`.
+   ```bash
+   sudo umount /var/lib/libvirt
+   sudo mkdir -p /opt/k8s-pvs
+   sudoedit /etc/fstab        # UUID=<same> /opt/k8s-pvs ext4 defaults,nofail 0 2
+   sudo systemctl daemon-reload && sudo mount /opt/k8s-pvs
+   sudo find /opt/k8s-pvs -mindepth 1 -delete   # the old VM images
+   sudo rmdir /var/lib/libvirt
+   ```
+4. Move the host's web server from every address to the host's own address (`listen
+   192.0.2.10:80;`, `listen 192.0.2.10:443 ssl;`), and reload it.
+5. Merge the GitOps repository's storage change first if it still pins Rook StorageClasses
+   or claims Rook buckets: without it, GitLab's volumes stay `Pending` and its bucket claims
+   fail to sync.
+6. Run `deploy-to-baremetal`, fetch `/etc/kubernetes/admin.conf` for remote `kubectl` and
+   replace `control-plane` with the ingress address in its `server:` line (the name only
+   resolves on the node; the API certificate carries both), then re-seed the exported
+   Secrets.
+7. Check: node `Ready` with no taint, `local-path` the default StorageClass, PVCs bound with
+   their data under `/opt/k8s-pvs`, ingress answering on the ingress address, and the host's
+   own services still up.
+
+A failed run is reset with `kubeadm reset`, then removing `/etc/netplan/60-yakir-ingress.yaml`
+(`netplan generate`, then `ip addr del` of the ingress address), the two `50-yakir-cpu.conf`
+slice drop-ins, `/etc/ssh/sshd_config.d/10-yakir.conf`, the `yakir` ufw rules
+(`ufw status numbered`) and the `YAKIR` PAM blocks, before running again.
 
 ## Backup
 
@@ -599,6 +779,29 @@ directory, never through the environment or arguments.
 no longer serves them. The pinned `mc` is the last release on GitHub. The MinIO server
 itself deserves a replacement plan.
 
+### GitLab's object storage on bare metal
+
+Bare metal has no Rook, so GitLab keeps its objects on the S3 server behind
+`--backup-server`. With `--minio-admin-credentials-file`, the gitops role creates there:
+
+- GitLab's buckets (`gitops_gitlab_object_buckets`: artifacts, LFS, uploads, packages, MR
+  diffs, Terraform state, CI secure files, dependency proxy, registry, backups, tmp, runner
+  cache), each named with the prefix `gitops_gitlab_object_bucket_prefix`, **`factory-`** by
+  default (`factory-gitlab-artifacts`, ...). The prefix keeps GitLab's in-cluster backup
+  staging bucket off the locked off-site `gitlab-backups` bucket of the same server. No object
+  lock: GitLab deletes in its own buckets. Existing buckets keep their objects;
+- a `gitlab-objects` user whose policy, `gitlab-objects-rw`, reads, writes and deletes in
+  `<prefix>gitlab-*` and nothing else. Its secret is generated once per cluster and re-set on
+  every run, with the same takeover warning as the off-site user;
+- the Secret **`gitlab-object-store`** in `ai-gitlab`, the contract with the GitOps
+  repository: `Endpoint` (the `--backup-server` URL), `AccessKey`, `SecretKey` (the key
+  names of Rook's object-user Secret) and `BucketPrefix`.
+
+The GitOps repository has to read that Secret instead of claiming Rook buckets, and its
+PVCs have to use the cluster's default StorageClass instead of a pinned Rook one: that change
+lives in the GitOps repository and must land before the first bare-metal `--gitops-repo`
+deploy.
+
 ### Git over SSH
 
 HAProxy on the managers forwards `:2222` (the managers' own sshd keeps 22) to Traefik's
@@ -795,8 +998,8 @@ What to know before turning it on:
   the host CPU through, and the hypervisor's KVM module must have nesting enabled). The role
   does not fall back to emulation: it fails when no node offers `devices.kubevirt.io/kvm`.
 - **No volume snapshots.** The cluster has no VolumeSnapshot CRDs. CDI clones volumes through
-  the Ceph CSI driver anyway (`csi-clone`, see below, which needs no snapshot), and its
-  import crons store their sources as volumes rather than snapshots.
+  the Ceph CSI driver anyway (`csi-clone`, see below, which needs no snapshot; by copy on
+  bare metal), and its import crons store their sources as volumes rather than snapshots.
 - **CDI is told how to provision on the block StorageClass.** CDI knows a provisioner only by
   its name, and its built-in table names upstream Rook's (`rook-ceph.rbd.csi.ceph.com`), not
   the one named after this cluster's Rook namespace. Without help, the StorageClass's
@@ -808,12 +1011,17 @@ What to know before turning it on:
   - clone strategy `csi-clone`;
   - import-cron format `pvc`, since there are no snapshots.
 
+  On bare metal the default StorageClass is local-path, and the profile is CDI's own entry
+  for it instead (`virtualization_local_path_storage_profile`): `ReadWriteOnce` Filesystem,
+  clone strategy `copy`, import-cron format `pvc`. Machines cannot live-migrate there.
+
   The step owns the keys of `virtualization_storage_profile`: a hand edit of one lasts until
-  the next run (other keys of the spec are left alone). Override the variable for another
-  backend. The step fails when CDI does not list the sets in the profile's status, since
+  the next run (other keys of the spec are left alone). For another backend, set
+  `virtualization_storage_profile` in `group_vars/leader/virtualization`, which picks between
+  the two. The step fails when CDI does not list the sets in the profile's status, since
   imports would then fail.
 
-  **Shared volumes.** Disks CDI creates are therefore `ReadWriteMany` Block, and nothing in
+  **Shared volumes.** On the VM paths, disks CDI creates are therefore `ReadWriteMany` Block, and nothing in
   the storage stack stops two writers: the RBD images have no exclusive lock, and Ceph CSI
   attaches them on several nodes at once. Only KubeVirt's live migration hands a disk over
   in order. Anything that can create pods or machines in a disk's namespace can attach it

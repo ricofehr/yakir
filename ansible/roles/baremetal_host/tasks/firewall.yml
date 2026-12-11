@@ -1,0 +1,70 @@
+---
+
+# Rules are only added, never reset, and the default policies are left alone.
+# An inactive or absent ufw gets nothing.
+- name: Read whether ufw filters the host
+  become: true
+  ansible.builtin.command:
+    argv: [ufw, status]
+  register: baremetal_host_ufw_status
+  changed_when: false
+  failed_when: false
+
+- name: Add the node's rules to the active ufw
+  when:
+    - baremetal_host_ufw_status.rc == 0
+    - "'Status: active' in baremetal_host_ufw_status.stdout"
+  become: true
+  block:
+    # First, so it is matched before the allows below: a machine of the LAN
+    # sending with a pod address as source must not pass for a pod.
+    - name: Refuse pod source addresses arriving from the network
+      community.general.ufw:
+        rule: deny
+        direction: in
+        interface: "{{ baremetal_host_ingress_interface }}"
+        from_ip: "{{ item }}"
+        insert: 1
+        comment: yakir pod spoofing
+      loop: "{{ baremetal_host_pod_cidrs }}"
+
+    - name: Let pods reach the host's cluster ports
+      community.general.ufw:
+        rule: allow
+        proto: tcp
+        from_ip: "{{ item.0 }}"
+        to_port: "{{ item.1 }}"
+        comment: yakir pods
+      loop: "{{ baremetal_host_pod_cidrs | product(baremetal_host_pod_ports) | list }}"
+
+    # Answers come back through ufw's own conntrack rule.
+    - name: Let pods reach outside the host
+      community.general.ufw:
+        rule: allow
+        route: true
+        from_ip: "{{ item }}"
+        comment: yakir pods
+      loop: "{{ baremetal_host_pod_cidrs }}"
+
+    - name: Open HTTP and HTTPS on the ingress address to everyone
+      community.general.ufw:
+        rule: allow
+        proto: tcp
+        to_ip: "{{ baremetal_host_ingress_ip }}"
+        to_port: "{{ item }}"
+        comment: yakir ingress
+      loop: ["80", "443"]
+
+    - name: Open the API and Git over SSH on the ingress address to the allowed networks
+      community.general.ufw:
+        rule: allow
+        proto: tcp
+        from_ip: "{{ item.0 }}"
+        to_ip: "{{ baremetal_host_ingress_ip }}"
+        to_port: "{{ item.1 }}"
+        comment: yakir ingress
+      loop: >-
+        {{ baremetal_host_ingress_allow_cidrs.split(',') | map('trim') | select
+           | product(['6443', '2222']) | list }}
+
+...

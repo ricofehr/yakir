@@ -1,5 +1,7 @@
 ---
 
 base_dns_resolved_server: ""
+# A shared host keeps its identity and accounts: see the base role defaults.
+base_shared_host: "{{ global_baremetal | bool }}"
 
 ...

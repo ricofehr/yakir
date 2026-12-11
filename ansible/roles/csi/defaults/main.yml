@@ -10,4 +10,15 @@ csi_ceph_version: v17.2.0
 csi_rook_object_user_namespaces:
   - ai-gitlab
 
+# local-path: volumes as directories of the node, for a single-node cluster.
+csi_local_path_version: "v0.0.38"
+csi_local_path_dir: "/opt/k8s-pvs"
+csi_local_path_namespace: "local-path-storage"
+csi_local_path_storage_class: "local-path"
+# A tag can be moved: the manifest is applied only when it is the one this role
+# was written against. Bump the checksum with csi_local_path_version.
+csi_local_path_manifest_url: >-
+  https://raw.githubusercontent.com/rancher/local-path-provisioner/{{ csi_local_path_version }}/deploy/local-path-storage.yaml
+csi_local_path_manifest_sha256: "85003e103b1582ec3e745ed89b3f6d9f92b669c8cab5324b9016014200d23fe8"
+
 ...

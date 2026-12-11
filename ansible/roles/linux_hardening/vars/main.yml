@@ -1,16 +1,30 @@
 ---
 
+# Entries with `profiles` apply to those linux_hardening_profile values only;
+# the others to every profile. On a shared bare-metal host IPv6 keeps its router
+# advertisements and autoconfiguration, pid_max stays the kernel's (threads
+# count against it), and reverse-path filtering is loose so pod traffic that
+# leaves by another interface than it came in is not dropped.
 linux_hardening_kernel_sysctl:
   - name: vm.swappiness
     value: 5
   - name: net.ipv6.conf.all.disable_ipv6
     value: 1
+    profiles: [vm]
   - name: net.ipv4.ip_forward
     value: 1
   - name: net.ipv4.conf.all.rp_filter
     value: 1
+    profiles: [vm]
+  - name: net.ipv4.conf.all.rp_filter
+    value: 2
+    profiles: [baremetal]
   - name: net.ipv4.conf.default.rp_filter
     value: 1
+    profiles: [vm]
+  - name: net.ipv4.conf.default.rp_filter
+    value: 2
+    profiles: [baremetal]
   - name: net.ipv4.conf.all.send_redirects
     value: 0
   - name: net.ipv4.conf.default.send_redirects
@@ -39,24 +53,34 @@ linux_hardening_kernel_sysctl:
     value: 1
   - name: net.ipv6.conf.all.router_solicitations
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.default.router_solicitations
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.all.accept_ra_rtr_pref
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.default.accept_ra_rtr_pref
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.all.accept_ra_pinfo
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.default.accept_ra_pinfo
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.all.accept_ra_defrtr
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.default.accept_ra_defrtr
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.all.autoconf
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.default.autoconf
     value: 0
+    profiles: [vm]
   - name: net.ipv6.conf.all.accept_redirects
     value: 0
   - name: net.ipv6.conf.default.accept_redirects
@@ -67,8 +91,10 @@ linux_hardening_kernel_sysctl:
     value: 0
   - name: net.ipv6.conf.all.max_addresses
     value: 1
+    profiles: [vm]
   - name: net.ipv6.conf.default.max_addresses
     value: 1
+    profiles: [vm]
   - name: kernel.sysrq
     value: 0
   - name: fs.suid_dumpable
@@ -83,6 +109,7 @@ linux_hardening_kernel_sysctl:
     value: 65536
   - name: kernel.pid_max
     value: 65536
+    profiles: [vm]
   - name: kernel.kptr_restrict
     value: 1
   - name: kernel.dmesg_restrict
@@ -95,5 +122,53 @@ linux_hardening_kernel_sysctl:
     value: 1
   - name: kernel.yama.ptrace_scope
     value: 1
+
+# PAM rules: each is written only where the host ships its module (Ubuntu 24.04
+# dropped pam_tally and pam_cracklib, and a rule naming a missing module breaks
+# every login through that file), and only for the listed profiles. A rule that
+# does not apply is removed if an earlier run wrote it. Each block carries its
+# own YAKIR marker, so nothing the host's owner wrote is touched.
+linux_hardening_pam_rules:
+  # Bare metal: Ubuntu has no wheel group, so this would lock sudo and su.
+  - name: Restrict sudo and su to the wheel group
+    module: pam_wheel.so
+    files: [/etc/pam.d/sudo, /etc/pam.d/su]
+    block: |
+      auth required pam_wheel.so
+    profiles: [vm]
+  - name: Enforce the password policy
+    module: pam_cracklib.so
+    files: [/etc/pam.d/passwd]
+    block: |
+      password required pam_cracklib.so minlen=12 minclass=3 \
+                         dcredit=0 ucredit=0 lcredit=0 \
+                         ocredit=0 maxrepeat=1 \
+                         maxsequence=1 gecoscheck \
+                         reject_username enforce_for_root
+    profiles: [vm, baremetal]
+  - name: Lock accounts for 5 minutes after 3 failed logins
+    module: pam_tally.so
+    files: [/etc/pam.d/login, /etc/pam.d/sshd]
+    block: |
+      auth required pam_tally.so deny=3 lock_time=300
+    profiles: [vm, baremetal]
+  # Bare metal: the host keeps its own hashing (Ubuntu: yescrypt).
+  - name: Hash passwords with SHA-512
+    module: pam_unix.so
+    files: [/etc/pam.d/common-password]
+    block: |
+      password required pam_unix.so obscure sha512 rounds=65536
+    profiles: [vm]
+
+# Where PAM modules live on Debian and Ubuntu (multiarch), and elsewhere.
+linux_hardening_pam_module_dirs:
+  - "/usr/lib/{{ ansible_facts['architecture'] }}-linux-gnu/security"
+  - "/lib/{{ ansible_facts['architecture'] }}-linux-gnu/security"
+  - /usr/lib/security
+  - /lib/security
+
+# The bare-metal profile's SSH hardening, as a drop-in that leaves the host's
+# own sshd_config, listen addresses, users and forwarding as they are.
+linux_hardening_sshd_dropin: /etc/ssh/sshd_config.d/10-yakir.conf
 
 ...

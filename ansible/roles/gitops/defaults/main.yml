@@ -161,7 +161,7 @@ gitops_gitlab_backup_passphrase_file: ""
 
 # Path, on the ansible controller, to a yaml file holding MinIO admin
 # credentials (accessKey, secretKey), used only to set up GitLab's off-site
-# store below. Separate from --backup-*, whose keys Velero also writes into the
+# store and, on bare metal, its object storage below. Separate from --backup-*, whose keys Velero also writes into the
 # cluster: a key that can delete must not live where the backups are meant to
 # survive a compromise. Give Velero bucket-scoped keys.
 gitops_minio_admin_credentials_file: ""
@@ -172,5 +172,34 @@ gitops_gitlab_backup_bucket: "gitlab-backups"
 gitops_gitlab_backup_user: "gitlab-backup"
 gitops_gitlab_backup_retention_days: 90
 gitops_gitlab_backup_noncurrent_days: 30
+
+# Where GitLab keeps its objects. rook: the GitOps repository claims Rook
+# buckets in the cluster. external: this role creates the buckets on the S3
+# server behind backup_s3_url (with the admin credentials above) and stores
+# their credentials in GitLab's namespace, as the Secret below, which the GitOps
+# repository reads instead. Its keys are Endpoint, AccessKey and SecretKey (the
+# names Rook's object-user Secret uses) and BucketPrefix: every bucket is named
+# <BucketPrefix><name>.
+gitops_gitlab_object_store: "rook"
+gitops_gitlab_object_store_secret: "gitlab-object-store"
+# The prefix keeps GitLab's in-cluster backup staging bucket off the locked
+# off-site bucket of the same server, gitops_gitlab_backup_bucket.
+gitops_gitlab_object_bucket_prefix: "factory-"
+gitops_gitlab_object_buckets:
+  - gitlab-artifacts
+  - gitlab-lfs
+  - gitlab-uploads
+  - gitlab-packages
+  - gitlab-mr-diffs
+  - gitlab-terraform-state
+  - gitlab-ci-secure-files
+  - gitlab-dependency-proxy
+  - gitlab-registry
+  - gitlab-backups
+  - gitlab-tmp
+  - gitlab-runner-cache
+# The user GitLab reaches them as, allowed on <prefix>gitlab-* only.
+gitops_gitlab_object_user: "gitlab-objects"
+gitops_gitlab_object_policy: "gitlab-objects-rw"
 
 ...

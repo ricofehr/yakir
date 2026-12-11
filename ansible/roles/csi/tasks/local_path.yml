@@ -1,0 +1,53 @@
+---
+
+- name: Fetch the local-path provisioner manifest of the pinned release
+  ansible.builtin.uri:
+    url: "{{ csi_local_path_manifest_url }}"
+    return_content: true
+  register: csi_local_path_upstream
+
+- name: Refuse a local-path manifest that is not the pinned one
+  ansible.builtin.assert:
+    that: csi_local_path_upstream.content | hash('sha256') == csi_local_path_manifest_sha256
+    fail_msg: >-
+      {{ csi_local_path_manifest_url }} does not match its pinned checksum: the
+      upstream file changed. Review it, then update csi_local_path_manifest_sha256.
+
+# Changed before it is applied, not patched after: applying the upstream
+# ConfigMap first would point the provisioner back at its default directory on
+# every run.
+- name: Apply the local-path provisioner, storing volumes under {{ csi_local_path_dir }}
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ item | combine(csi_local_path_overrides.get(item.kind, {}), recursive=True) }}"
+  loop: "{{ csi_local_path_upstream.content | from_yaml_all | select | list }}"
+  loop_control:
+    label: "{{ item.kind }}/{{ item.metadata.name }}"
+  vars:
+    csi_local_path_overrides:
+      ConfigMap:
+        data:
+          config.json: >-
+            {{ {'nodePathMap': [{'node': 'DEFAULT_PATH_FOR_NON_LISTED_NODES',
+                                 'paths': [csi_local_path_dir]}]} | to_json }}
+      StorageClass:
+        metadata:
+          annotations:
+            storageclass.kubernetes.io/is-default-class: "true"
+
+# Terminal pods are excluded, not matched by --all: an Evicted corpse never goes
+# Ready and holds the wait for its full timeout. Retried: right after the apply
+# the Deployment may not have created its pod yet, and the wait finds nothing.
+- name: Wait for the local-path provisioner to be ready
+  ansible.builtin.command: >-
+    kubectl wait pod --namespace={{ csi_local_path_namespace }}
+    --selector=app=local-path-provisioner
+    --field-selector=status.phase!=Failed,status.phase!=Succeeded
+    --for=condition=Ready --timeout=600s
+  changed_when: false
+  register: csi_local_path_wait
+  until: csi_local_path_wait.rc == 0
+  retries: 10
+  delay: 10
+
+...
