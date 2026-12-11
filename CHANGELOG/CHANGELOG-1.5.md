@@ -54,3 +54,4 @@
 - Scope the Argo CD root application to its own AppProject rather than default, which permits any destination and any resource kind
 - Drop the unused MIRROR_APT_PARAM and MIRROR_PYPI_PARAM assignments from up
 - Add the cri-o and Helm signing keys without apt-key, which Ubuntu 26.04 no longer ships: the run stopped at the cri-o key on such a host
+- Run one Cilium operator replica on bare metal: the chart's two replicas cannot share a node, so the second stayed Pending and the Cilium readiness wait timed out

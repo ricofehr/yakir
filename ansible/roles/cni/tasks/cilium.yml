@@ -114,6 +114,15 @@
       the pool of a running Cilium would re-address every pod. Only a rebuild moves it.
   when: cni_cilium_pool != [cni_pod_cidr]
 
+# A typo would otherwise reach the chart as 0 replicas, through the int filter.
+- name: Refuse a Cilium operator replica count that is not a positive integer
+  ansible.builtin.assert:
+    that: cni_cilium_operator_replicas | string is match('[1-9][0-9]*\Z')
+    fail_msg: >-
+      cni_cilium_operator_replicas must be a positive integer, not
+      '{{ cni_cilium_operator_replicas }}'.
+    quiet: true
+
 - name: Deploy Cilium
   kubernetes.core.helm:
     name: cilium
@@ -131,6 +140,8 @@
       - value: k8s.requireIPv4PodCIDR=true
         value_type: raw
       - value: cni.exclusive={{ cni_cilium_exclusive | bool | lower }}
+        value_type: raw
+      - value: operator.replicas={{ cni_cilium_operator_replicas | int }}
         value_type: raw
 
 # The agent reads the setting at start, and the chart does not roll the agents

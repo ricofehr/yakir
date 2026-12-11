@@ -27,6 +27,10 @@ cni_cilium_check_reserved_pod_range: false
 # when the check is on: the run fails while it is empty.
 cni_cilium_reserved_pod_range: ""
 cni_cilium_node_taints: "node.cilium.io/agent-not-ready=true:NoExecute"
+# No two operator replicas share a node: the chart requires pod anti-affinity
+# per host, and they bind the same host ports. More replicas than nodes leaves
+# one Pending, and the readiness wait times out.
+cni_cilium_operator_replicas: 2
 
 cni_flannel_version: "v0.22.0"
 cni_flannel_helm_repo: "https://flannel-io.github.io/flannel/"
