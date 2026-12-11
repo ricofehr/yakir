@@ -794,8 +794,31 @@ What to know before turning it on:
   virtualisation when the workers are virtual machines themselves: the libvirt path passes
   the host CPU through, and the hypervisor's KVM module must have nesting enabled). The role
   does not fall back to emulation: it fails when no node offers `devices.kubevirt.io/kvm`.
-- **No volume snapshots.** The cluster has no VolumeSnapshot CRDs, so CDI clones volumes by
-  copying them. That is slower, not a failure.
+- **No volume snapshots.** The cluster has no VolumeSnapshot CRDs. CDI clones volumes through
+  the Ceph CSI driver anyway (`csi-clone`, see below, which needs no snapshot), and its
+  import crons store their sources as volumes rather than snapshots.
+- **CDI is told how to provision on the block StorageClass.** CDI knows a provisioner only by
+  its name, and its built-in table names upstream Rook's (`rook-ceph.rbd.csi.ceph.com`), not
+  the one named after this cluster's Rook namespace. Without help, the StorageClass's
+  StorageProfile stays empty and every disk image import fails with "no accessMode specified".
+  The `virtualization` step therefore sets the StorageProfile of `virtualization_storage_class`
+  (the default StorageClass) to CDI's own entry for Rook RBD:
+  - `ReadWriteMany` Block first, so machines can live-migrate, then `ReadWriteOnce` Block and
+    Filesystem;
+  - clone strategy `csi-clone`;
+  - import-cron format `pvc`, since there are no snapshots.
+
+  The step owns the keys of `virtualization_storage_profile`: a hand edit of one lasts until
+  the next run (other keys of the spec are left alone). Override the variable for another
+  backend. The step fails when CDI does not list the sets in the profile's status, since
+  imports would then fail.
+
+  **Shared volumes.** Disks CDI creates are therefore `ReadWriteMany` Block, and nothing in
+  the storage stack stops two writers: the RBD images have no exclusive lock, and Ceph CSI
+  attaches them on several nodes at once. Only KubeVirt's live migration hands a disk over
+  in order. Anything that can create pods or machines in a disk's namespace can attach it
+  a second time and corrupt it; whatever attaches disks to machines (the cloud-in-k8s
+  controller) must refuse to attach one disk read-write to two of them.
 - The Kube-OVN chart archive and the Multus, CDI and KubeVirt manifests are fetched at
   deploy time, each used only when it matches a checksum pinned in its role. The images
   they name are pinned by tag, as upstream publishes them.

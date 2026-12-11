@@ -82,6 +82,75 @@
     kubectl wait cdi cdi --for=condition=Available --timeout=600s
   changed_when: false
 
+# CDI creates one StorageProfile per StorageClass, named after it, shortly
+# after it becomes available.
+- name: Wait for CDI to profile the StorageClass disk images go to
+  kubernetes.core.k8s_info:
+    api_version: cdi.kubevirt.io/v1beta1
+    kind: StorageProfile
+    name: "{{ virtualization_storage_class }}"
+  register: virtualization_storage_profile_lookup
+  until: virtualization_storage_profile_lookup.resources | default([]) | length > 0
+  retries: 30
+  delay: 10
+  failed_when: false
+
+- name: Refuse a StorageClass CDI never profiled
+  ansible.builtin.assert:
+    that: virtualization_storage_profile_lookup.resources | default([]) | length > 0
+    fail_msg: >-
+      CDI created no StorageProfile named {{ virtualization_storage_class }} within five
+      minutes{{ ': ' ~ virtualization_storage_profile_lookup.msg if virtualization_storage_profile_lookup.msg is defined else '' }}.
+      Check that the StorageClass {{ virtualization_storage_class }} exists
+      (virtualization_storage_class, from global_storage_class) and that the CDI
+      controller runs.
+    quiet: true
+
+# A merge patch replaces each key it names, lists whole: a hand-edited key gets
+# the role's value back, an unchanged profile reports no change. Keys left out of
+# virtualization_storage_profile are left as they are.
+- name: Tell CDI how to provision disks on that StorageClass
+  kubernetes.core.k8s:
+    state: patched
+    merge_type: merge
+    api_version: cdi.kubevirt.io/v1beta1
+    kind: StorageProfile
+    name: "{{ virtualization_storage_class }}"
+    definition:
+      spec: "{{ virtualization_storage_profile }}"
+
+# CDI copies a spec it accepts into the status, and ignores a claim property set
+# it rejects (one without a volume mode, say) without the API refusing it: the
+# status, not the patch, says whether imports will work.
+- name: Wait for CDI to adopt the disk provisioning settings
+  kubernetes.core.k8s_info:
+    api_version: cdi.kubevirt.io/v1beta1
+    kind: StorageProfile
+    name: "{{ virtualization_storage_class }}"
+  register: virtualization_storage_profile_adopted
+  until: >-
+    ((virtualization_storage_profile_adopted.resources | default([]) | first | default({})).status
+     | default({})).claimPropertySets | default([])
+    == virtualization_storage_profile.claimPropertySets
+  retries: 12
+  delay: 5
+  failed_when: false
+
+- name: Refuse a StorageProfile CDI did not adopt
+  ansible.builtin.assert:
+    that: >-
+      ((virtualization_storage_profile_adopted.resources | default([]) | first | default({})).status
+       | default({})).claimPropertySets | default([])
+      == virtualization_storage_profile.claimPropertySets
+    fail_msg: >-
+      CDI did not adopt the claim property sets of virtualization_storage_profile for
+      the StorageClass {{ virtualization_storage_class }} (its StorageProfile status
+      lists {{ ((virtualization_storage_profile_adopted.resources | default([]) | first | default({})).status
+      | default({})).claimPropertySets | default([]) | to_json }}): disk image imports
+      would fail. Check each set has both accessModes and volumeMode, and the CDI
+      controller's log.
+    quiet: true
+
 - name: Wait for KubeVirt to be available
   ansible.builtin.command: >-
     kubectl wait kubevirt kubevirt --namespace={{ virtualization_kubevirt_namespace }}
