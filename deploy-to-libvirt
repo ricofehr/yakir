@@ -37,6 +37,8 @@ declare CLOUD_IN_K8S=""
 declare NAT_EXTERNAL_CIDR=""
 declare NAT_EXTERNAL_GATEWAY=""
 declare NAT_EXTERNAL_EXCLUDE_IPS=""
+declare RESERVED_POD_RANGE=""
+declare NO_POD_RANGE_CHECK=""
 declare -a CLOUD_PARAMS=()
 
 
@@ -77,6 +79,10 @@ Usage: $0 [options]
 --nat-external-gateway xxxx       gateway of that network, e.g. 192.0.2.1
 --nat-external-exclude-ips xxxx   addresses or first..last ranges of that network never given to a NAT gateway (comma separated):
                                   everything in use on it, e.g. 192.0.2.1..192.0.2.199
+--reserved-pod-range xxxx         the /16 of pod addresses the cloud-in-k8s platform keeps tenant subnets off, as given in
+                                  its compute.reservedRanges, e.g. 10.244.0.0/16 (needed by --cloud-in-k8s with -c cilium)
+--no-pod-range-check              with --cloud-in-k8s -c cilium, skip that check instead, for nodes spanning several /16s
+                                  (reserve every one of them in the platform)
 --ansible-tags xxxx               only run the ansible roles with these tags (comma separated), e.g. on a live cluster
 EOF
 
@@ -215,6 +221,15 @@ while (($# > 0)); do
       NAT_EXTERNAL_EXCLUDE_IPS="$1"
       shift
       ;;
+    --reserved-pod-range)
+      shift
+      RESERVED_POD_RANGE="$1"
+      shift
+      ;;
+    --no-pod-range-check)
+      shift
+      NO_POD_RANGE_CHECK="true"
+      ;;
     --ansible-tags)
       shift
       ANSIBLE_TAGS="$1"
@@ -322,6 +337,31 @@ if [[ -n "$NAT_EXTERNAL_CIDR$NAT_EXTERNAL_GATEWAY$NAT_EXTERNAL_EXCLUDE_IPS" ]]; 
   done
 fi
 
+# The platform is told which pod addresses to keep tenant subnets off; the cni
+# role checks every node's pod range against that same value.
+# The check only exists for Cilium, so are both flags.
+if [[ -n "$RESERVED_POD_RANGE$NO_POD_RANGE_CHECK" ]] \
+   && [[ -z "$CLOUD_IN_K8S" || "$CNI_PLUGIN" != "cilium" ]]; then
+  echo "--reserved-pod-range and --no-pod-range-check need --cloud-in-k8s and -c cilium"
+  deployhelp
+fi
+if [[ -n "$RESERVED_POD_RANGE" && -n "$NO_POD_RANGE_CHECK" ]]; then
+  echo "--reserved-pod-range and --no-pod-range-check exclude each other"
+  deployhelp
+fi
+if [[ -n "$CLOUD_IN_K8S" && "$CNI_PLUGIN" == "cilium" && -z "$RESERVED_POD_RANGE$NO_POD_RANGE_CHECK" ]]; then
+  echo "--cloud-in-k8s with -c cilium needs --reserved-pod-range, the pod range given to the platform"
+  deployhelp
+fi
+# No leading zeros: the platform may read 010 as octal.
+OCTET='(0|[1-9][0-9]{0,2})'
+if [[ -n "$RESERVED_POD_RANGE" ]] \
+   && { [[ ! "$RESERVED_POD_RANGE" =~ ^${OCTET}\.${OCTET}\.0\.0/16$ ]] \
+        || ! ip_to_int "${RESERVED_POD_RANGE%/*}" > /dev/null; }; then
+  echo "not a /16 such as 10.244.0.0/16: '$RESERVED_POD_RANGE'"
+  deployhelp
+fi
+
 # Check the off-site store's files here, before anything is built. The gitops
 # role is the very last thing the playbook runs, so a typo in a path or a
 # missing companion flag would otherwise cost a full cluster build to discover.
@@ -362,6 +402,8 @@ fi
 # its roles and leaves the CNI as it is. The NAT gateways reach the external
 # network through the same interface keepalived uses.
 [[ -n "$CLOUD_IN_K8S" ]] && CLOUD_PARAMS+=(-e "global_cloud_in_k8s_enabled=true")
+[[ -n "$RESERVED_POD_RANGE" ]] && CLOUD_PARAMS+=(-e "cni_cilium_reserved_pod_range=$RESERVED_POD_RANGE")
+[[ -n "$NO_POD_RANGE_CHECK" ]] && CLOUD_PARAMS+=(-e "cni_cilium_check_reserved_pod_range=false")
 if [[ -n "$NAT_EXTERNAL_CIDR" ]]; then
   CLOUD_PARAMS+=(-e "multus_external_cidr=$NAT_EXTERNAL_CIDR" -e "multus_external_gateway=$NAT_EXTERNAL_GATEWAY"
                  -e "multus_external_exclude_ips=$NAT_EXTERNAL_EXCLUDE_IPS" -e "multus_external_interface=$VM_ETH")

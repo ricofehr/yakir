@@ -24,6 +24,8 @@
     chart_ref: "flannel-cni/flannel"
     chart_version: "{{ cni_flannel_version }}"
     release_namespace: "{{ cni_flannel_namespace }}"
+    release_values:
+      podCidr: "{{ cni_pod_cidr }}"
 
 # Terminal pods are excluded, not matched by --all: an Evicted corpse never goes
 # Ready and holds the wait for its full timeout. Pending must stay in the set -

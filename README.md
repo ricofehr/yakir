@@ -278,6 +278,10 @@ Usage: ./deploy-to-libvirt [options]
 --nat-external-gateway xxxx       gateway of that network, e.g. 192.0.2.1
 --nat-external-exclude-ips xxxx   addresses or first..last ranges of that network never given to a NAT gateway (comma separated):
                                   everything in use on it, e.g. 192.0.2.1..192.0.2.199
+--reserved-pod-range xxxx         the /16 of pod addresses the cloud-in-k8s platform keeps tenant subnets off, as given in
+                                  its compute.reservedRanges, e.g. 10.244.0.0/16 (needed by --cloud-in-k8s with -c cilium)
+--no-pod-range-check              with --cloud-in-k8s -c cilium, skip that check instead, for nodes spanning several /16s
+                                  (reserve every one of them in the platform)
 --ansible-tags xxxx               only run the ansible roles with these tags (comma separated), e.g. on a live cluster
 ```
 
@@ -297,9 +301,26 @@ network for its NAT gateways
 ./deploy-to-libvirt -c cilium \
       --kube-domain k8s.mydomain.io \
       --cloud-in-k8s \
+      --reserved-pod-range 10.244.0.0/16 \
       --nat-external-cidr 192.0.2.0/24 \
       --nat-external-gateway 192.0.2.1 \
       --nat-external-exclude-ips 192.0.2.1..192.0.2.199
+```
+
+## Where pods get their addresses
+
+`global_k8s_pod_cidr` (default `10.244.0.0/16`) is kubeadm's `podSubnet`, Calico's IP pool,
+Flannel's network and, on a fresh install, Cilium's `cluster-pool` IPAM, a `/24` per node.
+
+Cilium forbids changing its pool, or the size it cuts it into, while it runs: every pod
+would be re-addressed. So the `cni` role reads the pool a running Cilium allocates from and
+hands it back unchanged, saying so when it is not the pod CIDR. It fails rather than guess
+when Cilium is deployed (agents running, or a pool on record) but that pool cannot be read. Clusters built with Cilium
+before the pool was pinned allocate from the chart's default, `10.0.0.0/8`, and keep it
+until they are rebuilt. Check with:
+
+```bash
+kubectl -n kube-cilium get configmap cilium-config -o jsonpath='{.data.cluster-pool-ipv4-cidr}'
 ```
 
 ## Backup
@@ -715,7 +736,8 @@ The chart itself is not deployed here: that is the ai-factory repository's job.
 What to know before turning it on:
 
 - **The flag is permanent.** Once a cluster has Multus, every later run must carry
-  `--cloud-in-k8s`, so put it in whatever wrapper you deploy with. Without it Cilium would
+  `--cloud-in-k8s` (and, with Cilium, `--reserved-pod-range` or `--no-pod-range-check`), so put it in whatever
+  wrapper you deploy with. Without it Cilium would
   take the CNI directory back and rename the Multus and Kube-OVN configurations away, so
   the `cni` role refuses to run that way while Multus is deployed. A run limited to
   `gitops` is not refused: without the flag it drops the `cloud-in-k8s` destination until
@@ -726,22 +748,31 @@ What to know before turning it on:
   (`ovn0`), routes and iptables rules to every node: check the primary CNI after installing it.
 - **Kube-OVN reserves two ranges** on every node, `100.65.0.0/16` for its default subnet and
   `100.64.0.0/16` to join the nodes to it. They are moved off the chart's default subnet,
-  `10.16.0.0/16`, which lies inside the pool Cilium allocates pods from here (see below). Both
+  `10.16.0.0/16`, which lies inside the `10.0.0.0/8` pool of older Cilium clusters. Both
   are RFC 6598 shared address space, which carrier-grade NAT and overlay VPNs (Tailscale and
   the like) also use. If either is a network your nodes must reach, move it with
   `kube_ovn_pods_cidr`, `kube_ovn_pods_gateway` and `kube_ovn_join_cidr` before the first
   install.
-- **Pods are addressed from Cilium's pool, not from kubeadm's pod CIDR.** With `-c cilium`,
-  Cilium runs its `cluster-pool` IPAM on its default `10.0.0.0/8`, a `/24` per node, whatever
-  kubeadm's `podSubnet` (`10.244.0.0/16`) says; Calico and Flannel do use `10.244.0.0/16`.
+- **Pods are addressed from the cluster's pod CIDR**, see
+  [where pods get their addresses](#where-pods-get-their-addresses): `10.244.0.0/16` on a
+  cluster built now, but still `10.0.0.0/8` on a Cilium cluster built before.
 - **Reserve every range the nodes route** in the platform's `compute.reservedRanges`, or a
-  project subnet can be created over them: the pods' addresses, the service CIDR
+  project subnet can be created over them: the pods' range, the service CIDR
   (`10.96.0.0/12`), Kube-OVN's `kube_ovn_join_cidr` and `kube_ovn_pods_cidr`, and the node
-  network, which is also the NAT gateways' external network. With Cilium, reserve the slice
-  of its pool in use rather than the whole `10.0.0.0/8`: it hands out its `/24`s in order, so
-  `10.0.0.0/16` covers clusters of up to 256 nodes, and the whole pool would overlap the
-  chart's default auto-mode range (`10.128.0.0/20`), which it refuses. With Calico or
-  Flannel, reserve `10.244.0.0/16`.
+  network, which is also the NAT gateways' external network. For the pods:
+  - with Calico or Flannel, reserve the pod CIDR, `10.244.0.0/16`;
+  - with Cilium, reserve a `/16` and give the same value as `--reserved-pod-range`, which
+    `--cloud-in-k8s` requires with `-c cilium`: `10.244.0.0/16` on a cluster built now,
+    `10.0.0.0/16` on an older one. Not the whole `10.0.0.0/8`, which would overlap the
+    chart's default auto-mode range (`10.128.0.0/20`), which it refuses. Cilium hands out
+    its `/24`s in order, so a `/16` covers up to 256 nodes. The `cni` step fails, naming
+    the node, when a node's range lies outside that `/16`, or when it cannot read every
+    node's range. A cluster that outgrows one `/16` needs each `/16` its nodes use reserved,
+    and `--no-pod-range-check` in place of `--reserved-pod-range`. There is no alert for it:
+    kube-state-metrics, without a custom-resource configuration, and Cilium's metrics do not
+    expose node pod ranges. After a change to these checks,
+    `ansible/roles/cni/tests/pod-pool/run.sh` runs them off-cluster against the mocked
+    cluster states of its `cases.yml`.
 - **OVN's central databases run on the managers** (labelled `kube-ovn/role=master`), one
   replica each, with the chart's default requests. Size the managers for it.
 - **Multus is on the path of every new pod.** While its daemon is down on a node, pods
@@ -802,14 +833,17 @@ The resulting NetworkAttachmentDefinition and Subnet are both named
 
 No step restarts a running pod, but the first one restarts the Cilium agents and the third
 changes how every new pod gets its network. Apply one tag at a time and check before going
-on. Every run carries `--cloud-in-k8s` and, if you use them, the `--nat-external-*` flags:
+on. Every run carries `--cloud-in-k8s`, with Cilium `--reserved-pod-range` (the `/16` you
+reserved in the platform, `10.0.0.0/16` on a cluster built before the pool was pinned), and,
+if you use them, the `--nat-external-*` flags:
 
 ```bash
-./deploy-to-libvirt … --cloud-in-k8s --ansible-tags cni
+./deploy-to-libvirt … --cloud-in-k8s --reserved-pod-range <reserved /16> --ansible-tags cni
 ```
 
 The check used after each step, a throwaway pod that must get an address from the primary
-CNI's pool (`10.0.x.y` with Cilium as deployed here), resolve a name and reach a Service:
+CNI's pool (see [where pods get their addresses](#where-pods-get-their-addresses)),
+resolve a name and reach a Service:
 
 ```bash
 kubectl run net-check --rm -it --restart=Never --image=busybox:1.37 -- \
@@ -824,6 +858,8 @@ kubectl run net-check --rm -it --restart=Never --image=busybox:1.37 -- \
      -o jsonpath='{.spec.template.metadata.annotations.yakir\.io/cni-exclusive}'             # false: the agents were restarted with it
    kubectl -n kube-cilium rollout status daemonset/cilium
    kubectl -n kube-cilium exec daemonset/cilium -- cilium-dbg status --brief                # OK
+   kubectl get ciliumnodes \
+     -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.ipam.podCIDRs}{"\n"}{end}'  # every range inside the reserved /16
    ```
    Then the pod check, and every Argo CD application `Healthy`
    (`kubectl -n kube-gitops get applications`).
@@ -899,7 +935,7 @@ namespaces first.
   Kube-OVN recommends rebooting each node afterwards, to clear its interface and its
   iptables and ipset rules: drain and reboot them one at a time.
 - **`cni`**: only once Multus and Kube-OVN are gone, run the tag without `--cloud-in-k8s`
-  (it is refused while the Multus daemon is still there). Cilium takes the CNI directory
+  and `--reserved-pod-range` or `--no-pod-range-check` (it is refused while the Multus daemon is still there). Cilium takes the CNI directory
   back and its agents restart once more.
 
 ## TODO

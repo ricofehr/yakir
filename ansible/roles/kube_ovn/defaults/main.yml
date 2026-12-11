@@ -10,8 +10,8 @@ kube_ovn_k8s_managers: []
 # collide with a network the nodes must reach. Both sit in the shared address
 # space of RFC 6598 (also used by carrier-grade NAT and overlay VPNs), out of
 # 10.0.0.0/8: the chart's own default subnet, 10.16.0.0/16, lies inside the
-# pool Cilium allocates pods from as this repo deploys it (its cluster-pool
-# default, 10.0.0.0/8).
+# pool Cilium allocates pods from on clusters built before the pool was pinned
+# to the pod CIDR (its cluster-pool default, 10.0.0.0/8).
 kube_ovn_pods_cidr: "100.65.0.0/16"
 kube_ovn_pods_gateway: "100.65.0.1"
 kube_ovn_join_cidr: "100.64.0.0/16"

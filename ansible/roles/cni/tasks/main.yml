@@ -1,5 +1,22 @@
 ---
 
+# Every plugin takes its pool from it on a fresh install, and Cilium never lets
+# go of the pool it was built with: a typo here would be permanent. The k8s
+# role refuses it too, before kubeadm init; this covers a run of this role alone.
+- name: Refuse a pod CIDR that is not an IPv4 network
+  ansible.builtin.assert:
+    that:
+      - cni_pod_cidr is match('(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}/([89]|1[0-9]|2[0-4])\Z')
+      - cni_pod_cidr_octets | max <= 255
+      - >-
+        (cni_pod_cidr_octets[0] * 16777216 + cni_pod_cidr_octets[1] * 65536
+         + cni_pod_cidr_octets[2] * 256 + cni_pod_cidr_octets[3])
+        % (2 ** (32 - cni_pod_cidr.split('/')[1] | int)) == 0
+    fail_msg: "global_k8s_pod_cidr must be an IPv4 network from /8 to /24, such as 10.244.0.0/16, not '{{ cni_pod_cidr }}'."
+    quiet: true
+  vars:
+    cni_pod_cidr_octets: "{{ cni_pod_cidr.split('/')[0].split('.') | map('int') | list }}"
+
 - name: Flannel CNI
   when: cni_plugin == 'flannel'
   ansible.builtin.import_tasks: flannel.yml

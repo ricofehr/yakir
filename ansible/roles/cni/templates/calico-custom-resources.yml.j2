@@ -8,7 +8,7 @@ spec:
   calicoNetwork:
     ipPools:
     - blockSize: 26
-      cidr: 10.244.0.0/16
+      cidr: {{ cni_pod_cidr }}
       encapsulation: IPIPCrossSubnet
       natOutgoing: Enabled
       nodeSelector: all()

@@ -9,5 +9,8 @@ cni_calico_version: "{{ global_calico_version }}"
 cni_cilium_version: "{{ global_cilium_version }}"
 # Multus and Kube-OVN write their own files next to the primary CNI's.
 cni_cilium_exclusive: "{{ not (global_cloud_in_k8s_enabled | bool) }}"
+cni_pod_cidr: "{{ global_k8s_pod_cidr }}"
+# The cloud-in-k8s platform reserves the pods' range: keep every node inside it.
+cni_cilium_check_reserved_pod_range: "{{ global_cloud_in_k8s_enabled }}"
 
 ...

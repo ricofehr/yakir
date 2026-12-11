@@ -59,14 +59,74 @@
     namespace: "{{ cni_cilium_namespace }}"
   register: cni_cilium_agents_before
 
+# Cilium forbids changing its pool's existing ranges, or the size it cuts them
+# into, on a running cluster: every pod would be re-addressed. Whatever the
+# running Cilium allocates from is handed back to it unchanged; only a fresh
+# install, with neither agents nor a pool on record, takes the cluster's pod CIDR.
+- name: Read the pod pool the running Cilium allocates from
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: cilium-config
+    namespace: "{{ cni_cilium_namespace }}"
+  register: cni_cilium_config_before
+
+# Agents running, or a pool on record although they are gone (a DaemonSet
+# deleted during a repair): the nodes' ranges were cut from that pool either way.
+- name: Keep the running pod pool, or take the cluster's pod CIDR on a fresh install
+  ansible.builtin.set_fact:
+    cni_cilium_running: "{{ cni_cilium_in_place }}"
+    cni_cilium_pool: >-
+      {{ (cni_cilium_config_data['cluster-pool-ipv4-cidr'] | default('', true) | string).split()
+         if cni_cilium_in_place else [cni_pod_cidr] }}
+    cni_cilium_pool_mask: >-
+      {{ cni_cilium_config_data['cluster-pool-ipv4-mask-size'] | default('', true) | string
+         if cni_cilium_in_place else '24' }}
+  vars:
+    cni_cilium_config_data: "{{ (cni_cilium_config_before.resources | first | default({})).data | default({}) }}"
+    cni_cilium_in_place: >-
+      {{ cni_cilium_agents_before.resources | length > 0
+         or (cni_cilium_config_data['cluster-pool-ipv4-cidr'] | default('', true) | string | trim | length > 0) }}
+
+# Falling back to the pod CIDR here would hand Helm a new pool for agents that
+# already allocate from another one.
+- name: Refuse to guess the pool of a running Cilium whose configuration cannot be read
+  ansible.builtin.assert:
+    that:
+      - cni_cilium_pool | length > 0
+      - cni_cilium_pool | reject('match', '[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}\Z') | list | length == 0
+      - cni_cilium_pool_mask is match('[0-9]{1,2}\Z')
+      - cni_cilium_pool_mask | int >= 16
+      - cni_cilium_pool_mask | int <= 30
+    fail_msg: >-
+      Cilium is deployed in {{ cni_cilium_namespace }}, but its ConfigMap cilium-config holds
+      no usable pool (cluster-pool-ipv4-cidr '{{ cni_cilium_pool | join(' ') }}',
+      cluster-pool-ipv4-mask-size '{{ cni_cilium_pool_mask }}'). Restore it before
+      running this role again: a new pool would re-address every pod.
+    quiet: true
+  when: cni_cilium_running | bool
+
+- name: Say that the running pod pool is kept although it is not the cluster's pod CIDR
+  ansible.builtin.debug:
+    msg: >-
+      Cilium keeps allocating pods from {{ cni_cilium_pool | join(', ') }}, the pool it
+      was built with, and not from the cluster's pod CIDR {{ cni_pod_cidr }}: changing
+      the pool of a running Cilium would re-address every pod. Only a rebuild moves it.
+  when: cni_cilium_pool != [cni_pod_cidr]
+
 - name: Deploy Cilium
   kubernetes.core.helm:
     name: cilium
     chart_ref: "cilium-cni/cilium"
     chart_version: "{{ cni_cilium_version }}"
     release_namespace: "{{ cni_cilium_namespace }}"
+    release_values:
+      ipam:
+        operator:
+          clusterPoolIPv4PodCIDRList: "{{ cni_cilium_pool }}"
+          clusterPoolIPv4MaskSize: "{{ cni_cilium_pool_mask | int }}"
     set_values:
-      - value: ipv4NativeRoutingCIDR=10.244.0.0/16
+      - value: ipv4NativeRoutingCIDR={{ cni_pod_cidr }}
         value_type: string
       - value: k8s.requireIPv4PodCIDR=true
         value_type: raw
@@ -113,5 +173,81 @@
     --field-selector=status.phase!=Failed,status.phase!=Succeeded
     --for=condition=Ready --timeout=1200s
   changed_when: false
+
+# The cloud-in-k8s platform keeps tenant subnets off the range it is told the
+# pods use, cni_cilium_reserved_pod_range, the value given to the platform.
+# Cilium hands its per-node ranges out in order, so a cluster outgrowing that
+# range, or a platform told another one, is caught here. Every agent is Ready by
+# now, and an agent is Ready only once its node has a range.
+- name: Check that every node's pod range lies inside the range reserved for pods
+  when: cni_cilium_check_reserved_pod_range | bool
+  block:
+    - name: Refuse a reserved pod range that is not the /16 given to the platform
+      ansible.builtin.assert:
+        that: cni_cilium_reserved_pod_range is match('[0-9]{1,3}\.[0-9]{1,3}\.0\.0/16\Z')
+        fail_msg: >-
+          With cloud-in-k8s on, cni_cilium_reserved_pod_range (--reserved-pod-range)
+          must be the /16 of pod addresses given to the platform in its
+          compute.reservedRanges, such as 10.244.0.0/16, not
+          '{{ cni_cilium_reserved_pod_range }}'.
+        quiet: true
+
+    - name: List the pod ranges Cilium gave the nodes
+      kubernetes.core.k8s_info:
+        api_version: cilium.io/v2
+        kind: CiliumNode
+      register: cni_cilium_nodes
+
+    - name: List the nodes that must each have a pod range
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Node
+      register: cni_cilium_k8s_nodes
+
+    # Nothing to compare would otherwise pass: an API that is not served, a
+    # node Cilium has not registered, a node with no range yet.
+    - name: Refuse a node whose pod range cannot be checked
+      ansible.builtin.assert:
+        that:
+          - cni_cilium_nodes.api_found | default(false)
+          - cni_cilium_k8s_node_names == cni_cilium_node_names
+          - cni_cilium_nodes_without_range == []
+        fail_msg: >-
+          Cannot check every node's pod range: the CiliumNode API is not served
+          (found: {{ cni_cilium_nodes.api_found | default(false) }}), or the nodes
+          ({{ cni_cilium_k8s_node_names | join(', ') }}) are not exactly the CiliumNodes
+          ({{ cni_cilium_node_names | join(', ') }}), or some have no pod range yet
+          ({{ cni_cilium_nodes_without_range | join(', ') }}).
+        quiet: true
+      vars:
+        cni_cilium_k8s_node_names: "{{ cni_cilium_k8s_nodes.resources | map(attribute='metadata.name') | sort }}"
+        cni_cilium_node_names: "{{ cni_cilium_nodes.resources | map(attribute='metadata.name') | sort }}"
+        # Absent, null or empty: the three ways a CiliumNode says it has no range.
+        cni_cilium_nodes_without_range: >-
+          {{ (cni_cilium_nodes.resources | rejectattr('spec.ipam.podCIDRs', 'defined') | list
+              + cni_cilium_nodes.resources | selectattr('spec.ipam.podCIDRs', 'defined')
+                | selectattr('spec.ipam.podCIDRs', 'none') | list
+              + cni_cilium_nodes.resources | selectattr('spec.ipam.podCIDRs', 'defined')
+                | rejectattr('spec.ipam.podCIDRs', 'none')
+                | selectattr('spec.ipam.podCIDRs', 'equalto', []) | list)
+             | map(attribute='metadata.name') | sort }}
+
+    - name: Refuse a node whose pod range lies outside the range reserved for pods
+      ansible.builtin.assert:
+        that: >-
+          ':' in item.1
+          or (item.1.split('/')[0].split('.')[:2] == cni_cilium_reserved_pod_range.split('.')[:2]
+              and item.1.split('/')[1] | int >= 16)
+        fail_msg: >-
+          Node {{ item.0.metadata.name }} allocates pods from {{ item.1 }}, outside
+          {{ cni_cilium_reserved_pod_range }}, the range the cloud-in-k8s platform is told
+          to keep tenant subnets off. Reserve the ranges the nodes use in the platform's
+          compute.reservedRanges and give that /16 as --reserved-pod-range; when the nodes
+          span more than one /16, reserve every one of them and replace --reserved-pod-range
+          with --no-pod-range-check.
+        quiet: true
+      loop: "{{ cni_cilium_nodes.resources | subelements('spec.ipam.podCIDRs') }}"
+      loop_control:
+        label: "{{ item.0.metadata.name }} {{ item.1 }}"
 
 ...
