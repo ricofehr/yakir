@@ -56,3 +56,4 @@
 - Add the cri-o and Helm signing keys without apt-key, which Ubuntu 26.04 no longer ships: the run stopped at the cri-o key on such a host
 - Run one Cilium operator replica on bare metal: the chart's two replicas cannot share a node, so the second stayed Pending and the Cilium readiness wait timed out
 - Pin the cri-o, Helm and Kubernetes signing keys to their fingerprints and rebuild each keyring when upstream publishes a new copy (the Kubernetes key served at the time expired on 2026-12-28 and was never refreshed on deployed hosts); keep the Helm key out of /tmp and out of apt's legacy global keyring; install gnupg with the base packages
+- Drop Grafana's init-chown-data container: running as root with only CAP_CHOWN, it could not enter the directories Grafana creates on a local-path volume (no fsGroup relabelling), so on bare metal every restart after the first start failed in Init
