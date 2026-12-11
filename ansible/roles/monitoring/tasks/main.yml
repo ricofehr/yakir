@@ -293,6 +293,13 @@
               - "{{ monitoring_grafana_domain }}"
       persistence:
         enabled: "{{ monitoring_persistence_disk }}"
+      # The chart's root chown runs with every capability but CHOWN dropped, so
+      # on local-path (hostPath) volumes, which the kubelet does not relabel
+      # with fsGroup, it cannot enter the 0700 directories Grafana creates:
+      # every restart after the first start failed in Init. A new local-path
+      # volume is created world-writable, and Rook volumes get fsGroup 472.
+      initChownData:
+        enabled: false
 
       sidecar:
         dashboards:
