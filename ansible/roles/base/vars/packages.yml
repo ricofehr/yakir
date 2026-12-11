@@ -25,5 +25,6 @@ base_packages:
     - tcpdump
     - apt-transport-https
     - ca-certificates
+    - gnupg
 
 ...

@@ -11,6 +11,9 @@ k8s_managers: []
 k8s_managers_group_name: managers
 k8s_nodes_group_name: nodes
 k8s_version: "v1.24.0"
+# Primary key of the pkgs.k8s.io repositories (every minor version).
+k8s_signing_key_fingerprint: "DE15B14486CD377B9E876E1A234654DA9A296436"
+k8s_apt_keyring_path: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
 k8s_kubernetes_python_version: "25.0.0"
 k8s_metric_server_version: "v0.6.1"
 k8s_pod_cidr: "10.244.0.0/16"

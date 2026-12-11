@@ -8,5 +8,7 @@ crio_mirror_insecure: false
 crio_repo_url: "https://download.opensuse.org/repositories/isv:/cri-o:/stable:"
 
 crio_keyring_key_path: /usr/share/keyrings/crio-keyring.gpg
+# Primary key of the cri-o repositories on download.opensuse.org (every version).
+crio_signing_key_fingerprint: "85B67D5C50100B1AC8CEFE49CBA9C85640A2B579"
 
 ...

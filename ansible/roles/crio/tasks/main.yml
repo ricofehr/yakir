@@ -25,36 +25,15 @@
     state: directory
     mode: '0755'
 
-# Not apt_key: it runs apt-key, which recent Ubuntu releases no longer ship.
-- name: Download the cri-o repository signing key
-  become: true
-  ansible.builtin.get_url:
-    url: "{{ crio_repo_url }}/v{{ crio_version }}/deb/Release.key"
-    dest: "{{ crio_keyring_key_path }}.asc"
-    mode: '0644'
-    force: true
-  register: crio_signing_key
-
-- name: Check whether the cri-o keyring exists
-  ansible.builtin.stat:
-    path: "{{ crio_keyring_key_path }}"
-  register: crio_keyring
-
-# Rebuilt whenever upstream publishes a new key (an extended expiry, a
-# rotation): a keyring kept from an older download would expire with it.
-- name: Write the cri-o signing key into its keyring
-  become: true
-  ansible.builtin.command:
-    argv:
-      - gpg
-      - --batch
-      - --yes
-      - --dearmor
-      - -o
-      - "{{ crio_keyring_key_path }}"
-      - "{{ crio_keyring_key_path }}.asc"
-  changed_when: true
-  when: crio_signing_key is changed or not crio_keyring.stat.exists
+- name: Add the cri-o repository signing key
+  ansible.builtin.include_role:
+    name: base
+    tasks_from: apt_keyring
+  vars:
+    base_apt_keyring_name: cri-o
+    base_apt_keyring_url: "{{ crio_repo_url }}/v{{ crio_version }}/deb/Release.key"
+    base_apt_keyring_path: "{{ crio_keyring_key_path }}"
+    base_apt_keyring_fingerprint: "{{ crio_signing_key_fingerprint }}"
 
 - name: Add CRI-O repository
   become: true

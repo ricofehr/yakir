@@ -1,0 +1,124 @@
+---
+
+# Writes a package repository's signing key into the keyring its source line
+# names with signed-by. Included by the roles that add a repository:
+#   base_apt_keyring_name         what the key signs, for the task names
+#   base_apt_keyring_url          where the armored key is published
+#   base_apt_keyring_path         the keyring apt reads
+#   base_apt_keyring_fingerprint  the primary key fingerprint to accept
+# Not apt_key: it runs apt-key, which recent Ubuntu releases no longer ship.
+#
+# Only the pinned key reaches the keyring, whatever else the download holds:
+# the download is imported into a scratch gpg home and that one key exported.
+# The keyring is then copied by content, so it follows every new copy of the
+# key upstream publishes (an extended expiry), even one an interrupted run
+# downloaded, and stays untouched otherwise.
+
+- name: Prepare the signing key in a scratch gpg home for {{ base_apt_keyring_name }}
+  become: true
+  block:
+    - name: Create a scratch gpg home for {{ base_apt_keyring_name }}
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: .apt-keyring
+      check_mode: false
+      changed_when: false
+      register: base_apt_keyring_home
+
+    - name: Download the repository signing key of {{ base_apt_keyring_name }}
+      ansible.builtin.get_url:
+        url: "{{ base_apt_keyring_url }}"
+        dest: "{{ base_apt_keyring_home.path }}/key.asc"
+        mode: '0600'
+      check_mode: false
+      changed_when: false
+
+    - name: Import the downloaded key into the scratch gpg home for {{ base_apt_keyring_name }}
+      ansible.builtin.command:
+        argv: [gpg, --homedir, "{{ base_apt_keyring_home.path }}", --batch, --import, "{{ base_apt_keyring_home.path }}/key.asc"]
+      check_mode: false
+      changed_when: false
+
+    # Without "!": that suffix drops the subkeys, and some repositories (Helm)
+    # sign with a subkey. Subkeys without a valid binding by the pinned key
+    # were dropped at import.
+    - name: Export only the pinned key for {{ base_apt_keyring_name }}
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --homedir
+          - "{{ base_apt_keyring_home.path }}"
+          - --batch
+          - --export
+          - --export-options
+          - export-minimal
+          - --output
+          - "{{ base_apt_keyring_home.path }}/keyring.gpg"
+          - "{{ base_apt_keyring_fingerprint }}"
+      check_mode: false
+      changed_when: false
+
+    - name: Read the exported key for {{ base_apt_keyring_name }}
+      ansible.builtin.command:
+        argv: [gpg, --homedir, "{{ base_apt_keyring_home.path }}", --batch, --show-keys, --with-colons, "{{ base_apt_keyring_home.path }}/keyring.gpg"]
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      register: base_apt_keyring_export
+
+    # Trusting whatever the URL serves would hand the repository to anyone able
+    # to change that file. The pinned fingerprint must be the one primary key
+    # exported, not a subkey of someone else's. A legitimate rotation stops here
+    # too, on purpose.
+    - name: Check the fingerprint of the signing key of {{ base_apt_keyring_name }}
+      vars:
+        base_apt_keyring_records: >-
+          {{ base_apt_keyring_export.stdout_lines | select('match', '^(pub|fpr):') | list }}
+      ansible.builtin.assert:
+        that:
+          - base_apt_keyring_export.rc == 0
+          - base_apt_keyring_records | select('match', '^pub:') | list | length == 1
+          - base_apt_keyring_records[0] is match('^pub:')
+          - base_apt_keyring_records[1].split(':')[9] == base_apt_keyring_fingerprint | upper
+          - base_apt_keyring_records[0].split(':')[1] not in ['e', 'r']
+        fail_msg: >-
+          {{ base_apt_keyring_url }} serves no valid primary key with the fingerprint
+          {{ base_apt_keyring_fingerprint }} (or serves it expired or revoked). If upstream rotated its key, check the new
+          fingerprint against the project's announcement and update the role default.
+          The keyring apt reads was not changed.
+
+    # apt reads keyrings as an unprivileged user: a strict umask must not hide it.
+    - name: Write the pinned key into the keyring apt reads for {{ base_apt_keyring_name }}
+      ansible.builtin.copy:
+        src: "{{ base_apt_keyring_home.path }}/keyring.gpg"
+        dest: "{{ base_apt_keyring_path }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0644'
+
+  always:
+    - name: Stop the gpg daemons of the scratch gpg home for {{ base_apt_keyring_name }}
+      ansible.builtin.command:
+        argv: [gpgconf, --homedir, "{{ base_apt_keyring_home.path }}", --kill, all]
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      when: base_apt_keyring_home.path is defined
+
+    - name: Remove the scratch gpg home for {{ base_apt_keyring_name }}
+      ansible.builtin.file:
+        path: "{{ base_apt_keyring_home.path }}"
+        state: absent
+      check_mode: false
+      changed_when: false
+      when: base_apt_keyring_home.path is defined
+
+# Earlier versions downloaded the armored key next to the keyring.
+- name: Remove the armored key an earlier run left beside the keyring for {{ base_apt_keyring_name }}
+  become: true
+  ansible.builtin.file:
+    path: "{{ base_apt_keyring_path }}.asc"
+    state: absent
+
+...

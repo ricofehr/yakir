@@ -1,25 +1,109 @@
 ---
 
-- name: Add Buildkite Helm GPG key
-  become: true
-  ansible.builtin.get_url:
-    url: https://packages.buildkite.com/helm-linux/helm-debian/gpgkey
-    dest: /tmp/helm.gpg
-    mode: '0644'
+- name: Add the Helm repository signing key
+  ansible.builtin.include_role:
+    name: base
+    tasks_from: apt_keyring
+  vars:
+    base_apt_keyring_name: Helm
+    base_apt_keyring_url: "{{ helm_apt_key_url }}"
+    base_apt_keyring_path: "{{ helm_apt_keyring_path }}"
+    base_apt_keyring_fingerprint: "{{ helm_apt_key_fingerprint }}"
 
-- name: Convert Helm GPG key to dearmored format
+- name: Remove the key file earlier runs downloaded to /tmp
   become: true
-  ansible.builtin.shell: |
-    set -o pipefail
-    cat /tmp/helm.gpg | gpg --dearmor > /usr/share/keyrings/helm.gpg
-  args:
-    executable: /bin/bash
-    creates: /usr/share/keyrings/helm.gpg
+  ansible.builtin.file:
+    path: /tmp/helm.gpg
+    state: absent
+
+# Earlier runs imported the key into apt's legacy global keyring with apt-key,
+# where it was trusted for every repository, not only Helm's.
+- name: Check for apt's legacy global keyring
+  ansible.builtin.stat:
+    path: /etc/apt/trusted.gpg
+  register: helm_legacy_keyring
+
+- name: Remove the Helm key from apt's legacy global keyring
+  when: helm_legacy_keyring.stat.exists
+  become: true
+  block:
+    - name: Create a scratch gpg home to edit apt's legacy global keyring
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: .apt-keyring
+      check_mode: false
+      changed_when: false
+      register: helm_legacy_home
+
+    - name: List the keys of apt's legacy global keyring
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --homedir
+          - "{{ helm_legacy_home.path }}"
+          - --batch
+          - --no-default-keyring
+          - --keyring
+          - /etc/apt/trusted.gpg
+          - --with-colons
+          - --list-keys
+      check_mode: false
+      changed_when: false
+      register: helm_legacy_keys
+
+    - name: Clean the Helm key out of apt's legacy global keyring
+      when: (':' ~ helm_apt_key_fingerprint | upper ~ ':') in helm_legacy_keys.stdout
+      block:
+        - name: Delete the Helm key from apt's legacy global keyring
+          ansible.builtin.command:
+            argv:
+              - gpg
+              - --homedir
+              - "{{ helm_legacy_home.path }}"
+              - --batch
+              - --yes
+              - --no-default-keyring
+              - --keyring
+              - /etc/apt/trusted.gpg
+              - --delete-keys
+              - "{{ helm_apt_key_fingerprint }}"
+          changed_when: true
+
+        # gpg's backup of the file before the deletion still holds the Helm key.
+        - name: Remove the backup gpg made of apt's legacy global keyring
+          ansible.builtin.file:
+            path: /etc/apt/trusted.gpg~
+            state: absent
+
+        # gpg rewrites the file: apt must still read the keys other repositories use.
+        - name: Let apt read its legacy global keyring
+          ansible.builtin.file:
+            path: /etc/apt/trusted.gpg
+            owner: root
+            group: root
+            mode: '0644'
+
+  always:
+    - name: Stop the gpg daemons of the scratch gpg home for apt's legacy global keyring
+      ansible.builtin.command:
+        argv: [gpgconf, --homedir, "{{ helm_legacy_home.path }}", --kill, all]
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      when: helm_legacy_home.path is defined
+
+    - name: Remove the scratch gpg home for apt's legacy global keyring
+      ansible.builtin.file:
+        path: "{{ helm_legacy_home.path }}"
+        state: absent
+      check_mode: false
+      changed_when: false
+      when: helm_legacy_home.path is defined
 
 - name: Add Helm repository
   become: true
   ansible.builtin.apt_repository:
-    repo: "deb [signed-by=/usr/share/keyrings/helm.gpg] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main"
+    repo: "deb [signed-by={{ helm_apt_keyring_path }}] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main"
     filename: helm-stable-debian
     state: present
 
