@@ -19,6 +19,12 @@ virtualization_manifests:
     url: "{{ virtualization_kubevirt_release }}/kubevirt-cr.yaml"
     sha256: "43106136dbce3312bdbfdeae612aacafc6c12da518d233f90645b4685d84a2af"
 
+# Versions of the cdis.cdi.kubevirt.io CRD the pinned operator manifest still
+# declares but the CDI operator removes once installed: applying them back on
+# every run would change the CRD each time. Recheck with every CDI bump.
+virtualization_cdi_crd: "cdis.cdi.kubevirt.io"
+virtualization_cdi_retired_crd_versions: ["v1alpha1"]
+
 virtualization_kubevirt_namespace: "kubevirt"
 # A positive resource quantity, as the kubelet writes a device count: "110",
 # "1k". Zero is always written "0", which this does not match.

@@ -27,16 +27,48 @@
       {{ dict(virtualization_fetched.results | map(attribute='item.key')
               | zip(virtualization_fetched.results | map(attribute='content'))) }}
 
+# The operator retires the old versions of its own CRD after installing:
+# applying them back would change the CRD on every run. The CRD stays first.
+- name: Leave out the CDI CRD versions the operator retires
+  ansible.builtin.set_fact:
+    virtualization_cdi_operator_documents: >-
+      {{ (virtualization_cdi_crds
+          | map('combine', {'spec': {'versions': (virtualization_cdi_crds | first | default({'spec': {'versions': []}})).spec.versions
+                                      | rejectattr('name', 'in', virtualization_cdi_retired)
+                                      | list}}, recursive=true)
+          | list)
+         + (virtualization_cdi_documents | reject('in', virtualization_cdi_crds) | list) }}
+  vars:
+    # Whole names only, even if the constant is ever written as a bare string.
+    virtualization_cdi_retired: "{{ [virtualization_cdi_retired_crd_versions] | flatten }}"
+    virtualization_cdi_documents: "{{ virtualization_manifest.cdi_operator | from_yaml_all | select | list }}"
+    virtualization_cdi_crds: >-
+      {{ virtualization_cdi_documents | selectattr('kind', 'equalto', 'CustomResourceDefinition')
+         | selectattr('metadata.name', 'equalto', virtualization_cdi_crd) | list }}
+
+- name: Refuse a CDI operator manifest whose CRD is not the expected one
+  ansible.builtin.assert:
+    that:
+      - virtualization_cdi_operator_documents | selectattr('kind', 'equalto', 'CustomResourceDefinition')
+        | selectattr('metadata.name', 'equalto', virtualization_cdi_crd) | list | length == 1
+      - (virtualization_cdi_operator_documents | first).spec.versions | selectattr('storage') | list | length == 1
+    fail_msg: >-
+      The CDI operator manifest does not declare {{ virtualization_cdi_crd }} exactly once,
+      or that CRD has no stored version once {{ [virtualization_cdi_retired_crd_versions] | flatten | join(', ') }}
+      are left out. The release changed its CRD: review it, then update
+      virtualization_cdi_retired_crd_versions. Nothing was applied.
+    quiet: true
+
 - name: Deploy the CDI operator
   kubernetes.core.k8s:
     state: present
-    definition: "{{ virtualization_manifest.cdi_operator | from_yaml_all | select | list }}"
+    definition: "{{ virtualization_cdi_operator_documents }}"
 
 # A definition is served a moment after it is created: the resource of its kind
 # is applied only once the API server has established it.
 - name: Wait for the API server to serve the CDI kind
   ansible.builtin.command: >-
-    kubectl wait customresourcedefinition cdis.cdi.kubevirt.io
+    kubectl wait customresourcedefinition {{ virtualization_cdi_crd }}
     --for=condition=Established --timeout=120s
   changed_when: false
 
