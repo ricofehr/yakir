@@ -22,6 +22,6 @@
     group: root
     mode: "0644"
   loop: "{{ baremetal_host_slices }}"
-  notify: Reload systemd so the slices take their new CPU weight
+  notify: Reload systemd so the drop-ins apply
 
 ...

@@ -1,0 +1,32 @@
+---
+
+# With the volumes' filesystem missing (a failed disk at boot, a nofail fstab
+# line, an unmount), the provisioner would create volumes on the root
+# filesystem, under a mount point other accounts can traverse. The units wait
+# for the mount, stay down without it (RequiresMountsFor) and stop when it goes
+# away (BindsTo). Nothing restarts: a reload only records the dependencies.
+- name: Ensure the drop-in directory of each unit that needs the volumes' filesystem exists
+  become: true
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ baremetal_host_local_path_units }}"
+
+- name: Make the kubelet and the container runtime require the volumes' filesystem
+  become: true
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.d/50-yakir-local-path.conf"
+    content: |
+      [Unit]
+      RequiresMountsFor={{ baremetal_host_local_path_dir }}
+      BindsTo={{ baremetal_host_local_path_mount_unit.stdout }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ baremetal_host_local_path_units }}"
+  notify: Reload systemd so the drop-ins apply
+
+...

@@ -9,6 +9,10 @@ baremetal_host_ingress_interface: ""
 # (2222) on the ingress address when ufw is active. 80/443 are open to all.
 baremetal_host_ingress_allow_cidrs: ""
 baremetal_host_local_path_dir: "/opt/k8s-pvs"
+# Units that must not start without the filesystem mounted on it.
+baremetal_host_local_path_units:
+  - kubelet.service
+  - crio.service
 # Sources admitted to the host itself when ufw is active: pods reach the API
 # server and the host's services through its INPUT chain. group_vars passes
 # global_k8s_pod_cidr.

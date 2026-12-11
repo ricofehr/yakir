@@ -17,6 +17,9 @@
     group: root
     mode: "0700"
 
+- name: Keep the kubelet and the container runtime off the root filesystem
+  ansible.builtin.import_tasks: mounts.yml
+
 - name: Admit the cluster's traffic through the host firewall
   ansible.builtin.import_tasks: firewall.yml
 

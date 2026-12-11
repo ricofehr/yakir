@@ -452,6 +452,14 @@ them afterwards needs a rebuild.
 
 - **The disk or striped array behind `--local-path-dir` is every volume**: losing it loses every
   PV. Velero, when configured, is the backup.
+- **The node stays down while that filesystem is missing**: the kubelet and cri-o require it
+  (`RequiresMountsFor`) and stop when it is unmounted (`BindsTo`), so a boot or an unmount
+  without it leaves the cluster stopped rather than creating volumes on the root filesystem.
+  With `nofail` on its fstab line, the host's other services and SSH still come up. Once it is
+  mounted again, `sudo systemctl start crio kubelet` brings the node back (a failed dependency
+  is not retried). Stopping or restarting the mount unit takes the node down with it. It must
+  be mounted from `/etc/fstab` (or a `.mount` unit): the run refuses a mount systemd has no
+  unit for.
 - **One S3 server holds GitLab's objects and their off-site copies**: losing it loses both.
   The off-site bucket keeps its object lock.
 - **No high availability**: upgrades and host reboots take the whole cluster down.
@@ -479,7 +487,7 @@ carrying over. On the KVM host:
    filesystem at `--local-path-dir`.
    ```bash
    sudo umount /var/lib/libvirt
-   sudo mkdir -p /opt/k8s-pvs
+   sudo install -d -m 0700 -o root -g root /opt/k8s-pvs   # hidden once mounted; 0700 if not
    sudoedit /etc/fstab        # UUID=<same> /opt/k8s-pvs ext4 defaults,nofail 0 2
    sudo systemctl daemon-reload && sudo mount /opt/k8s-pvs
    sudo find /opt/k8s-pvs -mindepth 1 -delete   # the old VM images
@@ -500,7 +508,7 @@ carrying over. On the KVM host:
 
 A failed run is reset with `kubeadm reset`, then removing `/etc/netplan/60-yakir-ingress.yaml`
 (`netplan generate`, then `ip addr del` of the ingress address), the two `50-yakir-cpu.conf`
-slice drop-ins, `/etc/ssh/sshd_config.d/10-yakir.conf`, the `yakir` ufw rules
+slice drop-ins, the `50-yakir-local-path.conf` drop-ins of `kubelet.service` and `crio.service`, `/etc/ssh/sshd_config.d/10-yakir.conf`, the `yakir` ufw rules
 (`ufw status numbered`) and the `YAKIR` PAM blocks, before running again.
 
 ## Backup
