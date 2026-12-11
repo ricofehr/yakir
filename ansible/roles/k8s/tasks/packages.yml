@@ -7,34 +7,27 @@
     path: "/etc/apt/keyrings"
     mode: '0755'
 
-- name: Install gnupg
-  become: true
-  ansible.builtin.apt:
-    state: present
-    name:
-      - apt-transport-https
-      - gnupg2
+- name: Add the Kubernetes repository signing key
+  ansible.builtin.include_role:
+    name: base
+    tasks_from: apt_keyring
+  vars:
+    base_apt_keyring_name: Kubernetes
+    base_apt_keyring_url: "https://pkgs.k8s.io/core:/stable:/v{{ k8s_kubernetes_version }}/deb/Release.key"
+    base_apt_keyring_path: "{{ k8s_apt_keyring_path }}"
+    base_apt_keyring_fingerprint: "{{ k8s_signing_key_fingerprint }}"
 
-- name: Get kubernetes key
+- name: Remove the armored key an earlier run downloaded beside the Kubernetes keyring
   become: true
-  ansible.builtin.get_url:
-    url: "https://pkgs.k8s.io/core:/stable:/v{{ k8s_kubernetes_version }}/deb/Release.key"
-    dest: "/etc/apt/keyrings/kubernetes-apt-keyring.key"
-    mode: '0644'
-    force: true
-
-- name: Add kubernetes key
-  become: true
-  ansible.builtin.command:
-    cmd: "gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg /etc/apt/keyrings/kubernetes-apt-keyring.key"
-  args:
-    creates: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+  ansible.builtin.file:
+    path: /etc/apt/keyrings/kubernetes-apt-keyring.key
+    state: absent
 
 - name: Add kubernetes repo
   become: true
   ansible.builtin.copy:
     dest: "/etc/apt/sources.list.d/kubernetes.list"
-    content: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v{{ k8s_kubernetes_version }}/deb/ /"
+    content: "deb [signed-by={{ k8s_apt_keyring_path }}] https://pkgs.k8s.io/core:/stable:/v{{ k8s_kubernetes_version }}/deb/ /"
     mode: '0644'
 
 - name: Install kubernetes
