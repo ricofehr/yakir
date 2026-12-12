@@ -1,0 +1,11 @@
+---
+
+# Running containers keep their profile; containers started afterwards take
+# the new one.
+- name: Restart cri-o so new containers take the yakir AppArmor profile
+  become: true
+  ansible.builtin.systemd_service:
+    name: crio
+    state: restarted
+
+...
