@@ -77,6 +77,65 @@
     dest: /etc/containers/registries.conf.d/001-images-mirror.conf
     mode: '0644'
 
+# The profile is loaded before cri-o is told to use it: cri-o refuses to start
+# containers with a profile the kernel does not have. Tagged like the BuildKit
+# profile below, so a live cluster takes it with --ansible-tags apparmor.
+- name: Check whether the kernel enforces AppArmor
+  become: true
+  ansible.builtin.stat:
+    path: /sys/kernel/security/apparmor/profiles
+  register: crio_apparmor_enabled
+  tags: ["apparmor"]
+
+- name: Install the default AppArmor profile of containers
+  become: true
+  ansible.builtin.template:
+    src: apparmor-container.j2
+    dest: "/etc/apparmor.d/{{ crio_apparmor_profile }}"
+    owner: root
+    group: root
+    mode: '0644'
+  register: crio_container_profile
+  when: crio_apparmor_enabled.stat.exists
+  tags: ["apparmor"]
+
+- name: Check whether the kernel has the default AppArmor profile of containers
+  become: true
+  ansible.builtin.command: grep -q '^{{ crio_apparmor_profile }} ' /sys/kernel/security/apparmor/profiles
+  register: crio_container_profile_loaded
+  failed_when: false
+  changed_when: false
+  check_mode: false
+  when: crio_apparmor_enabled.stat.exists
+  tags: ["apparmor"]
+
+- name: Load the default AppArmor profile of containers into the kernel
+  become: true
+  ansible.builtin.command: apparmor_parser --replace "/etc/apparmor.d/{{ crio_apparmor_profile }}"
+  when:
+    - crio_apparmor_enabled.stat.exists
+    - crio_container_profile is changed or crio_container_profile_loaded.rc != 0
+  changed_when: true
+  tags: ["apparmor"]
+
+- name: Make cri-o give containers the yakir AppArmor profile by default
+  become: true
+  ansible.builtin.template:
+    src: crio-apparmor.conf.j2
+    dest: /etc/crio/crio.conf.d/20-yakir-apparmor.conf
+    owner: root
+    group: root
+    mode: '0644'
+  when: crio_apparmor_enabled.stat.exists
+  notify: Restart cri-o so new containers take the yakir AppArmor profile
+  tags: ["apparmor"]
+
+# Now, not at the end of the play: a later failure would leave the drop-in in
+# place and cri-o on its old profile, and no replay would notice.
+- name: Restart cri-o now if its AppArmor profile changed
+  ansible.builtin.meta: flush_handlers
+  tags: ["apparmor"]
+
 - name: Enable crio service
   become: true
   ansible.builtin.service:

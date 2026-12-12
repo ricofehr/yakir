@@ -1,0 +1,55 @@
+# Managed by yakir. cri-o's default container profile (containers/common's
+# template), plus the same signal and ptrace rules for this profile stacked on
+# the runtime's label (in both orders: a stack lists its profiles by name).
+# On recent Ubuntu kernels the runtime, unconfined and without capabilities by
+# then, gets the container's profile stacked on "unconfined" instead of
+# switched to (kernel.apparmor_restrict_unprivileged_unconfined, no_new_privs).
+# A rule naming only the profile then denies signals between a container's own
+# processes: PostgreSQL 18 hangs at initdb, Go programs lose their preemption
+# signal.
+# No abi line, like cri-o's own: a newer abi would mediate rule classes the
+# template never grants (user namespaces, message queues) and deny them.
+include <tunables/global>
+
+profile {{ crio_apparmor_profile }} flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+
+  network,
+  capability,
+  file,
+  umount,
+
+  # Allow signals from privileged profiles and from within the same profile,
+  # also when it is stacked on "unconfined" (see the header).
+  signal (receive) peer=unconfined,
+  signal (send,receive) peer={{ crio_apparmor_profile }},
+  signal (send,receive) peer="{{ crio_apparmor_profile }}//&unconfined",
+  signal (send,receive) peer="unconfined//&{{ crio_apparmor_profile }}",
+  # Allow certain signals from OCI runtimes (podman, runc and crun)
+  signal (receive) peer={/usr/bin/,/usr/sbin/,}runc,
+  signal (receive) peer={/usr/bin/,/usr/sbin/,}crun*,
+  signal (receive) peer={/usr/bin/,/usr/sbin/,}podman,
+
+  deny @{PROC}/* w,   # deny write for all files directly in /proc (not in a subdir)
+  # deny write to files not in /proc/<number>/** or /proc/sys/**
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9]*}/** w,
+  deny @{PROC}/sys/[^k]** w,  # deny /proc/sys except /proc/sys/k* (effectively /proc/sys/kernel)
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,  # deny everything except shm* in /proc/sys/kernel/
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+
+  deny mount,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+
+  # suppress ptrace denials when using 'ps' inside a container
+  ptrace (trace,read) peer={{ crio_apparmor_profile }},
+  ptrace (trace,read) peer="{{ crio_apparmor_profile }}//&unconfined",
+  ptrace (trace,read) peer="unconfined//&{{ crio_apparmor_profile }}",
+}

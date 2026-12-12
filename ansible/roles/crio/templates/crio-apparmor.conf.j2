@@ -1,0 +1,4 @@
+# Managed by yakir: the AppArmor profile of every container that asks for the
+# runtime's default, loaded by yakir (see /etc/apparmor.d/{{ crio_apparmor_profile }}).
+[crio.runtime]
+apparmor_profile = "{{ crio_apparmor_profile }}"

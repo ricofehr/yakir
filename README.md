@@ -37,7 +37,7 @@ yakir/
         +---bench           Launch, display, and save a kube-bench analysis
         +---cert_manager    Deploy certificate-manager helm chart and define Issuers for both letsencrypt and autosigned type
         +---cni             Manage network plugins for Kubernetes : Flannel, Cilium, Calico
-        +---crio            Manage container engine installation, and the AppArmor profile rootless BuildKit uses
+        +---crio            Manage container engine installation, the default AppArmor profile of containers, and the one rootless BuildKit uses
         +---csi             Manage storage plugins for Kubernetes : Rook, or local-path on bare metal
         +---gitops          Deploy Argo CD and the CloudNativePG operator, and register the ai-factory root application (skipped unless --gitops-repo is set)
         +---haproxy         Install and configure haproxy on each manager nodes : expose https (port 443) of the cluster and route traffic to ingress controller
@@ -463,6 +463,9 @@ them afterwards needs a rebuild.
 - **One S3 server holds GitLab's objects and their off-site copies**: losing it loses both.
   The off-site bucket keeps its object lock.
 - **No high availability**: upgrades and host reboots take the whole cluster down.
+- **Rootless BuildKit cannot create its user namespace on Ubuntu 26.04** (the runtime's
+  `unconfined` label is moved to Ubuntu's `unprivileged_userns` profile,
+  `kernel.apparmor_restrict_unprivileged_userns`).
 - Container images live on the root filesystem (`/var/lib/containers`); the kubelet's
   `nodefs`/`imagefs` eviction thresholds protect the host.
 - With `--cloud-in-k8s`, Kube-OVN loads Open vSwitch and adds `ovn0` and iptables rules on the
@@ -902,6 +905,15 @@ other unconfined profiles granting user namespaces (rootlesskit, podman, ...), s
 admission policy refuses any Localhost profile to every pod outside `ai-build` (and
 `kube-system`, where creating a pod already amounts to cluster admin). On a live cluster the
 profile is applied with `--ansible-tags apparmor`.
+
+Every container that asks for the runtime's default profile gets `yakir-container`, which the
+`crio` role loads and sets as cri-o's default, on every deployment path. Its rules are those of
+cri-o's built-in `crio-default`, plus the same signal and ptrace rules for the profile stacked
+on `unconfined`: recent Ubuntu kernels apply a container's profile that way
+(`kernel.apparmor_restrict_unprivileged_unconfined`, and `no_new_privs`), and with
+`crio-default` the processes of one container could then no longer signal one another
+(PostgreSQL 18 hangs at initdb). Containers already running keep their profile until they are
+recreated. `--ansible-tags apparmor` applies it to a live cluster and restarts cri-o.
 
 ### Applying to a live cluster
 
