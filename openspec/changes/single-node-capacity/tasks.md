@@ -14,4 +14,4 @@
 
 - [x] 3.1 `cd ansible && ansible-lint` clean
 - [x] 3.2 On the bare-metal node: capacity 250 after the run, ConfigMap updated, replay changed nothing
-- [ ] 3.3 After merge: `--ansible-tags logcollect`, then a gateway rollout restart completes on the single node
+- [x] 3.3 After merge: `--ansible-tags logcollect`, then a gateway rollout restart completes on the single node
