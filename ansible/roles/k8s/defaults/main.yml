@@ -22,6 +22,8 @@ k8s_pod_cidr: "10.244.0.0/16"
 k8s_controlplane_schedulable: false
 # kubelet systemReserved / evictionHard; empty keeps the kubelet defaults.
 k8s_system_reserved: {}
+# The kubelet's maxPods (its default is 110).
+k8s_max_pods: 110
 k8s_eviction_hard: {}
 # The loopback kubectl proxy service on the managers.
 k8s_kubeproxy_enabled: true

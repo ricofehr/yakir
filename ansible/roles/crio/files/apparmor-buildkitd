@@ -1,9 +1,10 @@
-# Rootless BuildKit (ai-factory's charts/buildkit) creates user namespaces.
-# Ubuntu 24.04 denies their capabilities to unconfined processes
-# (kernel.apparmor_restrict_unprivileged_userns=1). This profile adds only that
-# permission; a pod opts in with
+# BuildKit (ai-factory's charts/buildkit) mounts filesystems for its build
+# steps, which the runtime's default container profile denies; this profile is
+# unconfined for that (keep flags=(unconfined): a confined profile with only
+# `userns` would break the daemons). It also grants user namespaces, which
+# rootless BuildKit used to need. A pod opts in with
 #   appArmorProfile: {type: Localhost, localhostProfile: buildkitd}
-# and every other container keeps the restriction.
+# and only ai-build may (localhost-apparmor-profiles policy).
 abi <abi/4.0>,
 include <tunables/global>
 

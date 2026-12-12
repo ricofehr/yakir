@@ -19,6 +19,9 @@
   when: k8s_managers_group_name in group_names
   ansible.builtin.import_tasks: kubeconfig.yml
 
+- name: Set the kubelet's pod limit on a running node
+  ansible.builtin.import_tasks: max_pods.yml
+
 - name: Let the control plane schedule workloads on a cluster without workers
   when:
     - k8s_managers_group_name in group_names
