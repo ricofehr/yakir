@@ -42,6 +42,7 @@ apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 serverTLSBootstrap: true
 cgroupDriver: systemd
+maxPods: {{ k8s_max_pods | int }}
 {% if k8s_system_reserved %}
 systemReserved:
 {%   for key, value in k8s_system_reserved.items() %}

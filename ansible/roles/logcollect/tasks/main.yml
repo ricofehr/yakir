@@ -160,6 +160,13 @@
       gateway:
         enabled: true
         replicas: 1
+        # The chart requires one gateway per node: with a surge, a single node
+        # would never fit the new pod beside the old one.
+        deploymentStrategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 0
+            maxUnavailable: 1
         basicAuth:
           enabled: true
           existingSecret: "{{ logcollect_basic_auth_secret }}"

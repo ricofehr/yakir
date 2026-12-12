@@ -59,3 +59,5 @@
 - Drop Grafana's init-chown-data container: running as root with only CAP_CHOWN, it could not enter the directories Grafana creates on a local-path volume (no fsGroup relabelling), so on bare metal every restart after the first start failed in Init
 - Make the kubelet and cri-o require the local-path filesystem on bare metal, so a boot without it keeps the node down instead of creating volumes on the root filesystem
 - Give containers a yakir AppArmor profile (cri-o's default plus rules for its stacked label): on Ubuntu 26.04 the runtime stacks the profile on "unconfined", and cri-o's crio-default then denied signals between a container's own processes (PostgreSQL 18 hung at initdb)
+- Raise the kubelet's pod limit to 250 on bare metal (k8s_max_pods, also applied to a running node and kubeadm's kubelet-config), and roll the Loki gateway out without a surge, which a single node could never schedule
+  On a running VM cluster the first replay writes the same 110 explicitly and restarts each kubelet once.

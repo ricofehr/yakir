@@ -147,7 +147,7 @@
 # replaying the rest of the node setup. Only where the gitops role runs too:
 # that role installs the admission policy keeping the profile to ai-build, and
 # without it any baseline pod could select it.
-- name: Install the AppArmor profile that grants rootless BuildKit user namespaces
+- name: Install the AppArmor profile that lets BuildKit mount
   become: true
   ansible.builtin.copy:
     src: apparmor-buildkitd

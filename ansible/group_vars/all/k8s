@@ -27,6 +27,10 @@ k8s_controlplane_schedulable: "{{ global_baremetal | bool and global_k8s_nodes |
 # listed: its defaults, with more memory headroom.
 k8s_system_reserved: "{{ {'cpu': '2', 'memory': '8Gi'} if global_baremetal | bool else {} }}"
 k8s_eviction_hard: "{{ k8s_baremetal_eviction_hard if global_baremetal | bool else {} }}"
+# One bare-metal node carries every pod of the cluster, more than the kubelet's
+# default 110 once CI jobs and review deployments run. Cilium hands each node a
+# /24 of the pod CIDR (the cni role's pool mask), which holds this many.
+k8s_max_pods: "{{ 250 if global_baremetal | bool else 110 }}"
 k8s_baremetal_eviction_hard:
   memory.available: "2Gi"
   nodefs.available: "10%"

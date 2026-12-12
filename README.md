@@ -463,9 +463,11 @@ them afterwards needs a rebuild.
 - **One S3 server holds GitLab's objects and their off-site copies**: losing it loses both.
   The off-site bucket keeps its object lock.
 - **No high availability**: upgrades and host reboots take the whole cluster down.
-- **Rootless BuildKit cannot create its user namespace on Ubuntu 26.04** (the runtime's
-  `unconfined` label is moved to Ubuntu's `unprivileged_userns` profile,
-  `kernel.apparmor_restrict_unprivileged_userns`).
+- **One node carries every pod**: the kubelet's limit is raised to 250 (`k8s_max_pods`; its
+  default is 110), and charts whose pods may not share a node roll out without a surge.
+- **No rootless BuildKit on Ubuntu 26.04**: the user namespace rootlesskit creates is refused
+  (`kernel.apparmor_restrict_unprivileged_userns`). ai-factory runs its daemons as root of a pod
+  user namespace (`hostUsers: false`) instead, which the `buildkitd` profile still covers.
 - Container images live on the root filesystem (`/var/lib/containers`); the kubelet's
   `nodefs`/`imagefs` eviction thresholds protect the host.
 - With `--cloud-in-k8s`, Kube-OVN loads Open vSwitch and adds `ovn0` and iptables rules on the
