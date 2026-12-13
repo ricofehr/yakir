@@ -1204,12 +1204,12 @@ Antigravity (`agy`), with no configuration needed in your home directory:
 | `.claude/` | Claude Code agents, settings, lint hooks, helper scripts, and links to the shared skills. |
 | `.opencode/` | The agents for opencode. |
 | `openspec/` | Specs and in-flight changes. |
-| `.github/workflows/` | `ansible-lint` (job `build`), `lint` (shellcheck) and `openspec-archive` (archives merged changes). |
+| `.github/workflows/` | `ansible-lint` (job `build`), `lint` (shellcheck, terraform fmt, tflint) and `openspec-archive` (archives merged changes). |
 | `.github/dependabot.yml` | Weekly updates for GitHub Actions, pip, Terraform and the Go test module. |
 
 Start a task with `/new-task <what you want>` (Claude Code) or by asking the agent to run the
 `new-task` skill. Prerequisites: `git`, `gh` (authenticated), the `openspec` CLI, and the lint
-tools of the files you touch (`ansible-lint` from the `venv`, `shellcheck`, `tflint`).
+tools of the files you touch (`ansible-lint` from the `venv`, `shellcheck`, `terraform`, `tflint`).
 
 The `openspec-archive` workflow needs the `OPENSPEC_ARCHIVE_TOKEN` repository secret: a
 fine-grained token with *Contents* and *Pull requests* read/write on this repository, stored

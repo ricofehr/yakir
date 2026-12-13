@@ -29,7 +29,8 @@ kubeadm. Three deployment paths, one Ansible stack behind all of them:
 ```sh
 cd ansible && ansible-lint          # the gate; must be clean at profile "production"
 cd ansible && ansible-galaxy collection install -r requirements.yml -p ./collections
-tflint --chdir=tf/libvirt           # terraform is not installed locally; tflint only
+terraform fmt -check -recursive tf  # must be clean
+tflint --recursive --chdir=tf --config="$PWD/.tflint.hcl"   # must be clean
 shellcheck -x deploy-to-libvirt deploy-to-baremetal deploy-lib.sh   # must stay clean
 shellcheck up                       # only the pre-existing SC1091 info on venv/bin/activate
 ```
@@ -43,8 +44,12 @@ CI (`.github/workflows/ansible-lint.yml`, job `build`) copies `ansible/.ansible-
 `ansible/requirements.yml` to the root and runs the ansible-lint action there.
 Local and CI invocations differ; local is the one you can actually run. The `lint` job
 (`.github/workflows/lint.yml`) runs shellcheck on every tracked `*.sh`, plus
-`shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref` and `shellcheck -e SC1091 up`.
-Terraform is not gated in CI yet: `tf/libvirt` carries known `terraform fmt` and tflint debt.
+`shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref` and `shellcheck -e SC1091 up`,
+then `terraform fmt -check -recursive tf` and tflint over `tf/` with the root `.tflint.hcl`
+(terraform ruleset, `recommended` preset). Both are scoped to `tf/` because the gitignored
+collections under `ansible/` ship `.tf` test fixtures. `terraform validate` needs `terraform init -backend=false` in `tf/libvirt`;
+its `hashicorp/template` provider has no darwin/arm64 build, so on Apple silicon use an amd64
+Terraform binary. Without `terraform`, run tflint alone and report the reduced coverage.
 
 ## Layout that matters
 
@@ -167,7 +172,7 @@ The **official** style guide of each language, enforced by its linters:
 | Terraform | `terraform fmt` + `tflint` |
 
 The CI jobs are the contract: `build` (`.github/workflows/ansible-lint.yml`, ansible-lint) and
-`lint` (`.github/workflows/lint.yml`, shellcheck) must pass locally before a push. A sub-package
+`lint` (`.github/workflows/lint.yml`, shellcheck, terraform fmt, tflint) must pass locally before a push. A sub-package
 config never overrides the repository root config.
 
 ## Specialist agents

@@ -1,7 +1,6 @@
 # Lints the languages the `build` job (ansible-lint.yml) does not cover.
 # No `paths:` filter on purpose: every PR, the OpenSpec archive PR included,
 # must report `lint`.
-# Terraform is not gated yet: tf/libvirt carries known fmt and tflint debt.
 name: lint
 
 on:
@@ -25,3 +24,21 @@ jobs:
           git ls-files -z '*.sh' '*.bash' | xargs -0 -r shellcheck
           shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref
           shellcheck -e SC1091 up
+      - name: Set up Terraform
+        if: hashFiles('**/*.tf') != ''
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.3"
+      - name: Set up TFLint
+        if: hashFiles('**/*.tf') != ''
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: "v0.66.0"
+      - name: Terraform lint
+        if: hashFiles('**/*.tf') != ''
+        # Scoped to tf/: a local run would otherwise lint the .tf fixtures of
+        # the gitignored Ansible collections installed under ansible/.
+        run: |
+          terraform fmt -check -recursive tf
+          tflint --init --config="$PWD/.tflint.hcl"
+          tflint --recursive --chdir=tf --config="$PWD/.tflint.hcl"
