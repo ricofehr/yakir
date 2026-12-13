@@ -241,7 +241,9 @@ jobs:
             echo "::error::${GITHUB_REF_NAME} no longer contains ${GITHUB_SHA::7}; archive PR left open"
             exit 1
           fi
-          gh pr merge "${pr}" --squash --match-head-commit "$(git rev-parse HEAD)"
+          # --admin: a default-branch ruleset that requires checks lets an admin's merge
+          # through only when the merge asks for the bypass (pull-request mode).
+          gh pr merge "${pr}" --squash --admin --match-head-commit "$(git rev-parse HEAD)"
 
       # The complete changes are published above; the run still goes red for the others.
       - name: Fail on changes that could not be archived
