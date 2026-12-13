@@ -47,3 +47,27 @@ tf/libvirt/.terraform.lock.hcl
 # vim tmp files
 *.swp
 *.swa
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+
+# Local agent state (never committed)
+.claude/settings.local.json
+.claude/worktrees/
+.claude/agent-memory/
+
+# Local environment
+.env
+.env.*
+
+# ansible
+*.retry
+.ansible/
+
+# terraform
+.terraform/
+crash.log
+!*.tfvars.example
+.terraform.tfstate.lock.info

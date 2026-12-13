@@ -1,21 +1,38 @@
 {
   "permissions": {
     "allow": [
-      "Bash(ansible-lint:*)",
-      "Bash(ansible-galaxy collection install:*)",
-      "Bash(tflint:*)",
       "Bash(terraform fmt:*)",
-      "Bash(terraform validate:*)",
-      "Bash(terraform init:*)"
+      "Bash(git status:*)",
+      "Bash(git branch --show-current)",
+      "Bash(git rev-parse:*)",
+      "Bash(git merge-base:*)",
+      "Bash(git ls-files:*)",
+      "Bash(openspec list:*)",
+      "Bash(openspec status:*)",
+      "Bash(openspec show:*)",
+      "Bash(openspec validate:*)",
+      "Bash(openspec instructions:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr list:*)",
+      "Bash(gh repo view:*)",
+      "Bash(shellcheck:*)",
+      "Bash(shfmt:*)"
     ],
     "ask": [
       "Bash(terraform plan:*)",
-      "Bash(ansible-playbook:*)"
+      "Bash(ansible-playbook:*)",
+      "Bash(gh pr create:*)",
+      "Bash(git push:*)"
     ],
     "deny": [
       "Bash(./up:*)",
       "Bash(./deploy-to-libvirt:*)",
-      "Bash(vagrant:*)"
+      "Bash(./deploy-to-baremetal:*)",
+      "Bash(vagrant:*)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(terraform apply:*)",
+      "Bash(terraform destroy:*)"
     ]
   },
   "hooks": {
@@ -38,6 +55,14 @@
             "type": "command",
             "command": "bash .claude/hooks/verify.sh",
             "timeout": 600
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-lint-reminder.sh"
           }
         ]
       }

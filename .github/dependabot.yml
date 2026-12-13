@@ -1,0 +1,45 @@
+# Weekly dependency updates. Minor and patch updates are grouped per ecosystem;
+# each major update gets its own PR.
+# Not covered (no Dependabot ecosystem): Ansible Galaxy collections in
+# ansible/requirements.yml, and Helm chart / image versions held in role variables.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # The ansible-core / ansible-lint venv (requirements.txt).
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      pip-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # The dmacvicar/libvirt provider is 0.x: a 0.y bump lands in the minor group
+  # but can break; review it as a major.
+  - package-ecosystem: "terraform"
+    directory: "/tf/libvirt"
+    schedule:
+      interval: "weekly"
+    groups:
+      terraform-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # Off-cluster test harness of the multus networks admission policy.
+  - package-ecosystem: "gomod"
+    directory: "/ansible/roles/multus/tests/networks-policy"
+    schedule:
+      interval: "weekly"
+    groups:
+      gomod-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
