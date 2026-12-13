@@ -56,6 +56,14 @@ gitops_project_namespaces: >-
 # they are the platform's, outside Argo CD.
 gitops_cloud_in_k8s_enabled: false
 gitops_cloud_in_k8s_namespace: "cloud-in-k8s"
+# The namespace of the platform's web console, a destination under the same
+# switch and created at Pod Security restricted. Its name must not start with
+# cloud-: that prefix is the platform's own, for the project namespaces its
+# controller creates and deletes. It is a destination only: the Namespace
+# object stays this role's, so nothing committed to a source of the project
+# can relabel it to a weaker Pod Security level or prune it with the copy of
+# the console's credential it holds.
+gitops_cloud_console_namespace: "gcloud-console"
 # Its chart is sourced from its own repository, a second source of the project
 # on such a cluster. Argo CD compares the url as a plain string: keep it as the
 # Application writes it. Anything that chart renders is synced with the
@@ -77,7 +85,8 @@ gitops_watched_app_namespaces:
 # Destinations permitted for the ai-factory AppProject. Includes factory-managed
 # namespaces plus application workload namespaces watched by NextSRE.
 gitops_project_destinations: >-
-  {{ gitops_project_namespaces + gitops_watched_app_namespaces }}
+  {{ gitops_project_namespaces + gitops_watched_app_namespaces
+     + ([gitops_cloud_console_namespace] if gitops_cloud_in_k8s_enabled | bool else []) }}
 # The factory's shared BuildKit. Rootless BuildKit needs seccomp Unconfined, which
 # Pod Security baseline refuses, so this namespace is created at privileged.
 # The weight of the destination note above applies doubly: the ai-factory
@@ -141,6 +150,9 @@ gitops_gitlab_namespace: "ai-gitlab"
 gitops_identity_namespace: "ai-identity"
 gitops_assistant_namespace: "ai-assistant"
 gitops_keycloak_admin_user: "admin"
+# The first administrator of the cloud realm, the account the GitOps
+# repository's realm configuration creates on its first run.
+gitops_cloud_realm_admin_user: "cloud-admin"
 gitops_neo4j_user: "neo4j"
 
 # Api key of the llama-server the LLM gateway talks to. Empty means the model

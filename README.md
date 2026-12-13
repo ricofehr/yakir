@@ -752,7 +752,27 @@ Bootstrap secrets are created from these parameters rather than committed to the
 repository, which keeps `ai-factory` free of credentials. A few are generated in-cluster on
 the first run and reused afterwards, because a new value on a replay would break what
 already uses them: the LiteLLM master key, Keycloak's bootstrap administrator, the context
-graph password, and GitLab's Valkey password (`valkey-auth` in `ai-gitlab`).
+graph password, GitLab's Valkey password (`valkey-auth` in `ai-gitlab`), and the two
+credentials of the cloud console below.
+
+- `cloud-portal-oidc`, key `client-secret`: the OIDC client secret the
+  [cloud-in-k8s](#cloud-in-k8s-prerequisites) console signs people in with. One value, in
+  `ai-identity`, where the GitOps repository's realm configuration reads it, and, with
+  `--cloud-in-k8s`, in `gcloud-console`, where the console mounts it. Turning the flag on
+  later publishes the value already stored, not a new one.
+- `cloud-realm-admin`, keys `username` and `password`, in `ai-identity`: the first
+  administrator of the cloud realm (`gitops_cloud_realm_admin_user`, `cloud-admin`). The
+  password is an initial one: the realm configuration applies it only when it creates the
+  account, and the first sign-in replaces it. After that the Secret no longer opens anything.
+  Deleting it makes the next run generate a new one, which the realm ignores for an account
+  that already exists. The user name is read once too: changing the variable after
+  the first run has no effect.
+
+Both are written in `ai-identity` whether or not `--cloud-in-k8s` is given, since the realm
+configuration runs wherever Keycloak does; without the console nothing else reads them. On a
+rebuilt cluster with a restored Keycloak database, both Secrets are generated anew: the realm
+configuration writes the new client secret into the realm on its next run, while the
+administrator's password stays whatever it was before the rebuild.
 
 ### GitLab's off-site backup store
 
@@ -848,8 +868,20 @@ admission policy with its binding, all on the whitelist already, and renders nei
 `Secret` nor a `DaemonSet`. The `cloud-<project>` namespaces its controller creates at
 runtime are not destinations: they belong to the platform, outside Argo CD.
 
-One destination stands apart: `ai-build`, the factory's shared BuildKit, is created at Pod
-Security `privileged`, because rootless BuildKit needs seccomp `Unconfined`. The other
+The same flag admits a second destination, `gcloud-console`, the namespace of the platform's
+web console, which the role creates at Pod Security `restricted`: the console's pod meets it,
+and so does the HTTP-01 solver pod cert-manager starts there while a certificate is issued.
+It is a destination only: unlike `cloud-in-k8s`, the Namespace object is not the project's to
+manage, so nothing committed to one of its sources can weaken that Pod Security level or prune
+the namespace, and the console's Application must not ask Argo CD to create it.
+Its name deliberately does not start with `cloud-`, the prefix of the namespaces the
+platform's controller creates and deletes. The git source above stays in the project until
+the GitOps repository no longer takes the platform's chart from it. Apply this (`gitops` tag)
+before the GitOps repository starts deploying the console: the other way round, the console's
+Application is refused by the project and its pod waits for a Secret that does not exist.
+
+One destination is weaker than `baseline`: `ai-build`, the factory's shared BuildKit, is created
+at Pod Security `privileged`, because rootless BuildKit needs seccomp `Unconfined`. The other
 namespaces the role creates for the factory (`gitops_app_namespaces`) enforce `baseline`.
 
 ### The factory's own apps
@@ -954,7 +986,7 @@ cluster deployed without it is untouched, its CNI configuration included.
 | Kube-OVN | `kubeovn` | Installed in non-primary mode: the cluster's own CNI keeps the pod network, Kube-OVN only serves pods that ask for one of its networks. Also enables its VPC NAT gateways |
 | Multus | `multus` | Becomes the first CNI plugin the container runtime calls for every new pod, and hands the pod network to the primary CNI. Optionally creates the external network of the NAT gateways |
 | CDI and KubeVirt | `virtualization` | Disk image imports and virtual machines, KubeVirt with the `DeclarativeHotplugVolumes` feature gate |
-| Argo CD project | `gitops` | Admits the `cloud-in-k8s` namespace, see [What the root project is allowed to do](#what-the-root-project-is-allowed-to-do) |
+| Argo CD project | `gitops` | Admits the `cloud-in-k8s` and `gcloud-console` namespaces, see [What the root project is allowed to do](#what-the-root-project-is-allowed-to-do) |
 
 The chart itself is not deployed here: that is the ai-factory repository's job.
 
@@ -965,8 +997,8 @@ What to know before turning it on:
   wrapper you deploy with. Without it Cilium would
   take the CNI directory back and rename the Multus and Kube-OVN configurations away, so
   the `cni` role refuses to run that way while Multus is deployed. A run limited to
-  `gitops` is not refused: without the flag it drops the `cloud-in-k8s` destination until
-  the next run with it.
+  `gitops` is not refused: without the flag it drops the `cloud-in-k8s` and `gcloud-console`
+  destinations until the next run with it.
 - **Tested next to Cilium only**, in VXLAN tunnel mode with kube-proxy. The roles do not
   check the CNI plugin, and Kube-OVN's configuration is named to sort after Calico's and
   Flannel's as well, but neither pairing was tried. Kube-OVN brings its own interface
@@ -1149,6 +1181,9 @@ kubectl run net-check --rm -it --restart=Never --image=busybox:1.37 -- \
    kubectl -n kube-gitops get appproject ai-factory -o jsonpath='{.spec.destinations[*].namespace}'
    kubectl -n kube-gitops get appproject ai-factory -o jsonpath='{.spec.sourceRepos}'       # both repositories
    kubectl get namespace cloud-in-k8s --show-labels                                         # enforce=baseline
+   kubectl get namespace gcloud-console --show-labels                                       # enforce=restricted
+   kubectl get secret cloud-portal-oidc -n ai-identity; kubectl get secret cloud-portal-oidc -n gcloud-console
+   kubectl get secret cloud-realm-admin -n ai-identity
    ```
 
 ### Reverting
@@ -1157,7 +1192,7 @@ In reverse order, each step on its own. Remove the platform's chart and its `clo
 namespaces first.
 
 - **`gitops`**: run the tag again without `--cloud-in-k8s`, then delete the `cloud-in-k8s`
-  namespace, which the role created and does not remove.
+  and `gcloud-console` namespaces, which the role created and does not remove.
 - **`virtualization`**: delete the resources, let the operators finish, then delete the
   operators with the release manifests the role applied:
   ```bash

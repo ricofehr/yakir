@@ -127,6 +127,22 @@
         name: "{{ gitops_cloud_in_k8s_namespace }}"
   when: gitops_cloud_in_k8s_enabled | bool
 
+# Created here for the same reason, and before the first sync: the console's
+# pod mounts a Secret this role publishes into the namespace.
+- name: Create the cloud console's namespace at Pod Security restricted
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        labels:
+          kubernetes.io/metadata.name: "{{ gitops_cloud_console_namespace }}"
+          name: "{{ gitops_cloud_console_namespace }}"
+          pod-security.kubernetes.io/enforce: restricted
+        name: "{{ gitops_cloud_console_namespace }}"
+  when: gitops_cloud_in_k8s_enabled | bool
+
 - name: Create the factory's build namespace at Pod Security privileged
   kubernetes.core.k8s:
     state: present
@@ -237,6 +253,90 @@
         username: "{{ gitops_keycloak_admin_user }}"
         password: "{{ lookup('community.general.random_string', length=32, special=false) }}"
   when: not gitops_keycloak_ready
+  no_log: true
+
+- name: Look up the existing OIDC client secret of the cloud console
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ gitops_cloud_portal_oidc_secret }}"
+    namespace: "{{ gitops_identity_namespace }}"
+  register: gitops_cloud_portal_oidc_lookup
+  no_log: true
+
+# Generated once and then reused: the identity provider and the console must
+# hold the same value, and a new one on a replay would refuse every sign-in
+# until both had picked it up.
+- name: Generate an OIDC client secret for the cloud console when none is stored
+  ansible.builtin.set_fact:
+    gitops_cloud_portal_oidc_value: "{{ lookup('community.general.random_string', length=48, special=false) }}"
+  when: "'client-secret' not in stored"
+  vars:
+    stored: "{{ (gitops_cloud_portal_oidc_lookup.resources | first | default({})).data | default({}) }}"
+  no_log: true
+
+- name: Reuse the cloud console's OIDC client secret stored on a previous run
+  ansible.builtin.set_fact:
+    gitops_cloud_portal_oidc_value: "{{ stored['client-secret'] | b64decode }}"
+  when: "'client-secret' in stored"
+  vars:
+    stored: "{{ (gitops_cloud_portal_oidc_lookup.resources | first | default({})).data | default({}) }}"
+  no_log: true
+
+# The realm configuration reads it in the identity namespace, the console in its
+# own, and a secretKeyRef cannot cross one. The identity copy is written whatever
+# the switch: the GitOps repository configures the realm wherever Keycloak runs,
+# and a missing Secret would leave that pod in CreateContainerConfigError.
+- name: Publish the cloud console's OIDC client secret to the namespaces that consume it
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ gitops_cloud_portal_oidc_secret }}"
+        namespace: "{{ item }}"
+      type: Opaque
+      stringData:
+        client-secret: "{{ gitops_cloud_portal_oidc_value }}"
+  loop: >-
+    {{ [gitops_identity_namespace]
+       + ([gitops_cloud_console_namespace] if gitops_cloud_in_k8s_enabled | bool else []) }}
+  no_log: true
+
+- name: Look up the existing first administrator of the cloud realm
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ gitops_cloud_realm_admin_secret }}"
+    namespace: "{{ gitops_identity_namespace }}"
+  register: gitops_cloud_realm_admin_lookup
+  no_log: true
+
+- name: Note whether a first administrator of the cloud realm is already stored
+  ansible.builtin.set_fact:
+    gitops_cloud_realm_admin_ready: "{{ 'password' in stored }}"
+  vars:
+    stored: "{{ (gitops_cloud_realm_admin_lookup.resources | first | default({})).data | default({}) }}"
+  no_log: true
+
+# The identity provider takes the password when it creates the account, so a
+# new value on a replay would describe an account that does not exist. Written
+# whatever the switch, like the client secret above.
+- name: Provision the first administrator of the cloud realm when none is stored
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ gitops_cloud_realm_admin_secret }}"
+        namespace: "{{ gitops_identity_namespace }}"
+      type: Opaque
+      stringData:
+        username: "{{ gitops_cloud_realm_admin_user }}"
+        password: "{{ lookup('community.general.random_string', length=32, special=false) }}"
+  when: not gitops_cloud_realm_admin_ready
   no_log: true
 
 - name: Look up the existing local model credentials
