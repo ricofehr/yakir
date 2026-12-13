@@ -1,0 +1,35 @@
+#!/bin/sh
+# Print the diff base of the current branch: the ref to compare against
+# (`origin/<base>` when it exists), or its bare branch name with --name.
+#
+# Order: the `mr-base` helper when installed and able to answer (stacked
+# branches), else the base recorded in `branch.<name>.mrbase`, else the remote
+# default branch, else main.
+set -eu
+
+name_only=0
+[ "${1:-}" = "--name" ] && name_only=1
+
+if command -v mr-base >/dev/null 2>&1; then
+  if [ "$name_only" = 1 ]; then set -- --name; else set --; fi
+  if out="$(mr-base "$@" 2>/dev/null)" && [ -n "$out" ]; then
+    printf '%s\n' "$out"
+    exit 0
+  fi
+fi
+
+branch="$(git branch --show-current)"
+base="$(git config "branch.${branch}.mrbase" 2>/dev/null || true)"
+if [ -z "$base" ]; then
+  base="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+  base="${base#origin/}"
+fi
+[ -n "$base" ] || base=main
+
+if [ "$name_only" = 1 ]; then
+  printf '%s\n' "$base"
+elif git rev-parse --verify --quiet "refs/remotes/origin/${base}" >/dev/null; then
+  printf 'origin/%s\n' "$base"
+else
+  printf '%s\n' "$base"
+fi

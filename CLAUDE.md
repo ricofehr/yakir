@@ -1,7 +1,10 @@
-# CLAUDE.md
+# yakir — agent rules
 
-Guidance for working in this repository. [README.md](README.md) covers what it
-does and how to deploy it; this file is about not breaking it.
+These rules are self-contained: they apply to every coding agent working in this repository
+(Claude Code, opencode, Antigravity `agy`) and to every subagent, whatever is or is not
+configured in the user's home directory. When home-level rules also exist, these win inside
+this repository. [README.md](README.md) covers what the project does and how to deploy it;
+this file is about not breaking it.
 
 ## What this is
 
@@ -36,9 +39,12 @@ lives there and sets `collections_path`; from anywhere else every module
 resolves as unknown and you get ~30 phantom `syntax-check[unknown-module]`
 errors that are really one missing install.
 
-CI (`.github/workflows/ansible-lint.yml`) copies `ansible/.ansible-lint` and
+CI (`.github/workflows/ansible-lint.yml`, job `build`) copies `ansible/.ansible-lint` and
 `ansible/requirements.yml` to the root and runs the ansible-lint action there.
-Local and CI invocations differ; local is the one you can actually run.
+Local and CI invocations differ; local is the one you can actually run. The `lint` job
+(`.github/workflows/lint.yml`) runs shellcheck on every tracked `*.sh`, plus
+`shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref` and `shellcheck -e SC1091 up`.
+Terraform is not gated in CI yet: `tf/libvirt` carries known `terraform fmt` and tflint debt.
 
 ## Layout that matters
 
@@ -103,3 +109,97 @@ being set (`backup`, `gitops`). Preserve those guards when editing.
   and for `./deploy-to-baremetal`, which reconfigures a real host.
 - Task names are read by an operator watching a run at 3am. Write them for that
   reader.
+
+## Workflow phases
+
+Every non-trivial development request follows this sequence, driven by **OpenSpec**
+(spec-driven development). Each OpenSpec step is an `openspec-*` skill committed in this
+repository (`.agents/skills/`, linked into `.claude/skills/`): `/opsx:explore` below means the
+`openspec-explore` skill, `/opsx:propose` the `openspec-propose` skill, and so on. Where
+OpenSpec also generated `/opsx:<name>` (Claude Code) or `/opsx-<name>` (opencode, `agy`)
+commands, they run the same skills. The chain skills (`new-task`, `post-impl-check`,
+`push-pr`) sit next to them in `.agents/skills/`, linked into `.claude/skills/` too.
+
+1. **Task intake** — `new-task`: create the local branch.
+2. **Explore** — `/opsx:explore`: think the change through with the user until the requirements
+   are agreed. *(user gate 1)*
+3. **Propose** — `/opsx:propose`: write the change (proposal, specs, design, tasks). The user
+   confirms the proposal. *(user gate 2 — this is the plan approval)*
+4. **Apply** — `/opsx:apply`: implement the tasks without asking for further approval, unless
+   the scope materially changes or a fork only the user can resolve appears.
+5. **Verify** — `/opsx:verify`: check the implementation against the change artifacts.
+6. **Post-implementation check** — `post-impl-check`: linters, tests, dev-rules pass, two
+   parallel review agents (quality + security).
+7. **Push** — `push-pr`: commit, push with `--force-with-lease`, open or update the PR.
+8. **Archive** — automatic: when the PR merges, `.github/workflows/openspec-archive.yml` archives
+   every complete change onto the rolling `chore/openspec-archive` PR and merges it.
+
+Phases 4 → 7 run as one automatic chain after gate 2. If a step fails, stop: report what failed
+and what was skipped, and wait for the user. A halt is a stop, not a retry. The user can opt out
+("just the check", "don't push", "no chain").
+
+### Diff base
+
+Every diff and PR target follows the branch's base, printed by `.claude/scripts/base-ref`
+(`--name` for the bare branch name). It uses the `mr-base` helper when installed, else the base
+recorded in `git config branch.<branch>.mrbase`, else the remote default branch.
+
+## Development rules — apply on every code change
+
+- **Clean Architecture**: dependencies point inward (domain → application → infrastructure is
+  the layering; inner layers never import outer ones). Ports live in the inner layer, adapters
+  in the outer.
+- **SOLID**: one reason to change per unit; extend by composition; honor supertype contracts;
+  small interfaces; inject collaborators.
+- **Clean Code**: meaningful names, small functions, no dead code, no commented-out blocks, no
+  unused imports, no comments restating the code.
+- **KISS**: the simplest implementation that meets the requirement. Rule of three before
+  extracting an abstraction. No error handling for impossible states.
+
+## Coding style
+
+The **official** style guide of each language, enforced by its linters:
+
+| Language | Style |
+|---|---|
+| Ansible | `ansible-lint`, profile `production` (`ansible/.ansible-lint`) |
+| Shell | Google Shell Style + `shellcheck` |
+| Terraform | `terraform fmt` + `tflint` |
+
+The CI jobs are the contract: `build` (`.github/workflows/ansible-lint.yml`, ansible-lint) and
+`lint` (`.github/workflows/lint.yml`, shellcheck) must pass locally before a push. A sub-package
+config never overrides the repository root config.
+
+## Specialist agents
+
+Delegate scoped implementation work to the language IC agent (`ansible-ic`, `shell-ic`,
+`terraform-ic`) and reviews to
+`quality-reviewer` and `security-reviewer`. Their definitions are in `.claude/agents/` (Claude
+Code), `.opencode/agents/` (opencode) and `.agents/agents/` (agy).
+
+## PR discipline
+
+- Never push until linters pass and both review agents are clean of HIGH and MEDIUM findings.
+- Update the commit message and PR description from the full diff on every push.
+- Refresh README / docs in the same commit when a public interface, flag or config changes.
+- Force-push only with `--force-with-lease`. No PR labels unless asked.
+
+## No personal or sensitive data — ever
+
+**Absolutely never** commit personal or sensitive data to this repository, whatever its
+visibility. This covers code, config, comments, OpenSpec artifacts, docs, commit messages,
+branch names, and PR or issue text.
+
+- **Personal data**: anything about the people working here or their machines and networks:
+  host names, private IP addresses and subnets, SSH users and ports, MAC addresses, Wi-Fi
+  names, hardware details, absolute paths containing a username (`/Users/<name>/…`,
+  `/home/<name>/…`), and email addresses beyond the git author identity.
+- **Sensitive data**: secrets, tokens, API keys and private keys, even revoked or
+  placeholder-looking ones.
+- **Write it generically**: `192.0.2.10` (RFC 5737), `example.com`, `~/…`, `<host>`. A value
+  the code really needs goes in a variable, an ignored local file, or a CI secret.
+- **Scan before committing**: grep the diff and the PR text for home paths, RFC 1918 addresses
+  (10/8, 172.16/12, 192.168/16) and key prefixes. The security reviewer reports a hit as
+  **HIGH** on a public repository and **MEDIUM** on a private one; both block the push.
+- **Already pushed?** Stop and tell the user what is exposed and where. Never rewrite history
+  on your own.

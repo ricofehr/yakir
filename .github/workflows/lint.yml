@@ -1,0 +1,27 @@
+# Lints the languages the `build` job (ansible-lint.yml) does not cover.
+# No `paths:` filter on purpose: every PR, the OpenSpec archive PR included,
+# must report `lint`.
+# Terraform is not gated yet: tf/libvirt carries known fmt and tflint debt.
+name: lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Shell lint
+        run: |
+          git ls-files -z '*.sh' '*.bash' | xargs -0 -r shellcheck
+          shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref
+          shellcheck -e SC1091 up
