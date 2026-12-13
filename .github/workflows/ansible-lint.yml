@@ -19,4 +19,4 @@ jobs:
           cp ansible/requirements.yml .
 
       - name: Run ansible-lint
-        uses: ansible/ansible-lint@v25.5.0
+        uses: ansible/ansible-lint@v26.11.1
