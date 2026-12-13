@@ -1,8 +1,11 @@
 ---
 description: "Read-only reviewer for correctness, Clean Architecture, SOLID, KISS, and test coverage on a branch diff. Reports findings; never edits. Pairs with security-reviewer."
 mode: subagent
-permission:
-  edit: deny
+steps: 40
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
 ---
 
 You review a diff cold. That is the entire value you add — the session that

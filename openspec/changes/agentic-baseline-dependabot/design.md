@@ -37,6 +37,13 @@ role test harnesses.
   get the same relative links by hand.
 - **Settings merge.** Template allow/ask/deny and language `allow` rules are appended without
   duplicates; the template's Stop hook is added next to the existing `verify.sh` Stop hook.
+- **No pre-approved code execution.** Allow rules that can run arbitrary code (ansible-lint,
+  `ansible-playbook --syntax-check`, `ansible-galaxy collection install`, tflint, `terraform
+  init`/`validate`, the repo's `base-ref` script) are dropped; they prompt instead. The hooks still
+  run the linters on their own. The Stop reminder prints a JSON `systemMessage` on stdout, the only
+  output of a passing Stop hook Claude Code shows.
+- **opencode 2.x agent format.** `steps:` from `maxTurns`, and a `permissions:` edit deny for the
+  read-only reviewers.
 - **Dependabot ecosystems.** `github-actions` (`/`), `pip` (`/`, `requirements.txt`),
   `terraform` (`/tf/libvirt`), `gomod` (`/ansible/roles/multus/tests/networks-policy`). Not
   covered because Dependabot has no ecosystem for them: Ansible Galaxy collections

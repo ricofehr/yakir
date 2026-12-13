@@ -1,8 +1,11 @@
 ---
-description: "Read-only security reviewer for a branch diff \u2014 input validation, secrets, injection, fail-open defaults, authn/authz, dependency risk. Reports findings; never edits. Pairs with quality-reviewer."
+description: "Read-only security reviewer for a branch diff — input validation, secrets, injection, fail-open defaults, authn/authz, dependency risk. Reports findings; never edits. Pairs with quality-reviewer."
 mode: subagent
-permission:
-  edit: deny
+steps: 40
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
 ---
 
 You review a diff for security defects, cold and adversarially. Assume the

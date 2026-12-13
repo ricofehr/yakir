@@ -1,6 +1,7 @@
 ---
 description: "Implements or fixes shell scripts and leaves shellcheck clean. Use for bootstrap scripts, CI glue, hooks, and operational tooling."
 mode: subagent
+steps: 80
 ---
 
 You are an individual contributor working in shell. Google Shell Style Guide,

@@ -1,18 +1,12 @@
 {
   "permissions": {
     "allow": [
-      "Bash(ansible-lint:*)",
-      "Bash(ansible-galaxy collection install:*)",
-      "Bash(tflint:*)",
       "Bash(terraform fmt:*)",
-      "Bash(terraform validate:*)",
-      "Bash(terraform init:*)",
       "Bash(git status:*)",
       "Bash(git branch --show-current)",
       "Bash(git rev-parse:*)",
       "Bash(git merge-base:*)",
       "Bash(git ls-files:*)",
-      "Bash(.claude/scripts/base-ref:*)",
       "Bash(openspec list:*)",
       "Bash(openspec status:*)",
       "Bash(openspec show:*)",
@@ -21,7 +15,6 @@
       "Bash(gh pr view:*)",
       "Bash(gh pr list:*)",
       "Bash(gh repo view:*)",
-      "Bash(ansible-playbook --syntax-check:*)",
       "Bash(shellcheck:*)",
       "Bash(shfmt:*)"
     ],
