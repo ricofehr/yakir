@@ -40,10 +40,13 @@ provider constraint is a future outage with a delay fuse.
 
 ## In this repository
 
-`tf/libvirt` carries known `terraform fmt` and tflint debt that CI does not gate yet. There,
-format only the files you touch (`terraform fmt <file>`), and leave tflint no worse than you found
-it: report new findings in your files, not the pre-existing ones. Never run `terraform apply` or
-`destroy`, nor the deploy scripts that call them.
+The `lint` CI job gates Terraform: `terraform fmt -check -recursive tf` and
+`tflint --recursive --chdir=tf --config="$PWD/.tflint.hcl"` (terraform ruleset at `recommended`),
+run from the repository root, must stay clean. Keep them scoped to `tf/`: the gitignored Ansible
+collections carry `.tf` fixtures.
+`tf/libvirt`'s `hashicorp/template` provider has no darwin/arm64 build: on Apple silicon, run
+`terraform init -backend=false && terraform validate` with an amd64 binary. Never run
+`terraform apply` or `destroy`, nor the deploy scripts that call them.
 
 ## Escalate rather than guess
 

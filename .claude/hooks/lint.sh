@@ -43,7 +43,7 @@ case "$REL" in
     ;;
   *.tf)
     command -v terraform >/dev/null 2>&1 && terraform fmt "$FILE" >/dev/null 2>&1
-    if ! OUT="$(tflint --chdir="$(dirname "$FILE")" 2>&1)"; then
+    if ! OUT="$(tflint --chdir="$(dirname "$FILE")" --config="$ROOT/.tflint.hcl" 2>&1)"; then
       printf 'tflint failed on %s:\n%s\n' "$REL" "$OUT" >&2
       exit 2
     fi
