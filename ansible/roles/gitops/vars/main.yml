@@ -16,10 +16,16 @@ gitops_llama_secret: "llama-credentials"
 gitops_keycloak_secret: "keycloak-admin"
 gitops_github_token_secret: "github-token"
 gitops_neo4j_secret: "neo4j-auth"
-# Names and keys are fixed by charts/valkey and charts/gitlab in the ai-factory
-# repository, which reference them; they are the contract between the two.
+# Names and keys are fixed by charts/valkey, charts/gitlab, charts/keycloak and
+# charts/cloud-portal in the ai-factory repository, which reference them; they
+# are the contract between the two. charts/keycloak reads the key client-secret
+# of gitops_cloud_portal_oidc_secret and the keys username and password of
+# gitops_cloud_realm_admin_secret; charts/cloud-portal mounts client-secret
+# from its own namespace's copy of the former.
 gitops_valkey_secret: "valkey-auth"
 gitops_gitlab_backup_secret: "gitlab-backup-offsite"
+gitops_cloud_portal_oidc_secret: "cloud-portal-oidc"
+gitops_cloud_realm_admin_secret: "cloud-realm-admin"
 
 # MinIO's client, to set up GitLab's off-site store. MinIO's community releases
 # are archived and dl.min.io no longer serves them; this is the last release
