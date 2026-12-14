@@ -19,8 +19,9 @@ off-site backup store, Git over SSH on 2222, and two deploy flags the bare-metal
   - drops the `factory-apps` project and its `factory-apps-*` admission policies, and the
     task removing their old multi-kind predecessors;
   - the `localhost-apparmor-profiles` policy now refuses a Localhost profile to every pod
-    outside `kube-system` (no build namespace exception), and is replaced rather than
-    patched so a live cluster loses the old exemption.
+    outside `kube-system` (no build namespace exception); its match conditions are then set
+    whole with a JSON patch, so a live cluster loses the old exemption (an apply merges
+    them by name, and a replace is refused without the object's resourceVersion).
 - **`crio` role**: no `buildkitd` AppArmor profile.
 - **`csi` role (Rook)**: no object store users in `ai-gitlab`, no `bucketOwner` claim field.
 - **Git over SSH**: HAProxy's `:2222` frontend, Traefik's `gitlab-shell` entrypoint and its
