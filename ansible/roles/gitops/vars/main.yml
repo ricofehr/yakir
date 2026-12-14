@@ -16,14 +16,12 @@ gitops_llama_secret: "llama-credentials"
 gitops_keycloak_secret: "keycloak-admin"
 gitops_github_token_secret: "github-token"
 gitops_neo4j_secret: "neo4j-auth"
-# Names and keys are fixed by charts/valkey, charts/gitlab, charts/keycloak and
+# Names and keys are fixed by charts/keycloak and
 # charts/cloud-portal in the ai-factory repository, which reference them; they
 # are the contract between the two. charts/keycloak reads the key client-secret
 # of gitops_cloud_portal_oidc_secret and the keys username and password of
 # gitops_cloud_realm_admin_secret; charts/cloud-portal mounts client-secret
 # from its own namespace's copy of the former.
-gitops_valkey_secret: "valkey-auth"
-gitops_gitlab_backup_secret: "gitlab-backup-offsite"
 gitops_cloud_portal_oidc_secret: "cloud-portal-oidc"
 gitops_cloud_realm_admin_secret: "cloud-realm-admin"
 # The name and keys (github_app_id, github_app_installation_id,
@@ -54,13 +52,6 @@ gitops_github_jobs_resource_names:
   - memory
   - ephemeral-storage
 
-# MinIO's client, to set up GitLab's off-site store. MinIO's community releases
-# are archived and dl.min.io no longer serves them; this is the last release
-# published on GitHub, pinned by checksum.
-gitops_mc_version: "RELEASE.2025-08-13T08-35-41Z"
-gitops_mc_url: "https://github.com/minio/mc/releases/download/{{ gitops_mc_version }}/mc.linux-amd64.{{ gitops_mc_version }}"
-gitops_mc_sha256: "01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891"
-
 gitops_root_application: "ai-factory"
 gitops_project: "ai-factory"
 
@@ -68,9 +59,8 @@ gitops_project: "ai-factory"
 # list is refused by Argo CD rather than applied with cluster-admin. Namespaces
 # are listed by name in templates/app-project.yml.j2, not here.
 #
-# The last two are GitLab's admission policy: RBAC cannot narrow Secret
-# creation by name, so a ValidatingAdmissionPolicy holds the service accounts
-# that create Secrets to their own.
+# The last two are the cloud-in-k8s platform's admission policy, on the
+# workloads of its instances.
 gitops_project_cluster_resources:
   - {group: "apiextensions.k8s.io", kind: CustomResourceDefinition}
   - {group: "rbac.authorization.k8s.io", kind: ClusterRole}
@@ -93,7 +83,7 @@ gitops_project_namespaced_denied:
   - {group: "", kind: Secret}
   - {group: "apps", kind: DaemonSet}
   # kube-gitops is a destination: without this, a commit could rewrite this very
-  # project (or factory-apps) and widen its own envelope.
+  # project and widen its own envelope.
   - {group: "argoproj.io", kind: AppProject}
 
 ...

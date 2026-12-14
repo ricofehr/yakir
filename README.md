@@ -37,7 +37,7 @@ yakir/
         +---bench           Launch, display, and save a kube-bench analysis
         +---cert_manager    Deploy certificate-manager helm chart and define Issuers for both letsencrypt and autosigned type
         +---cni             Manage network plugins for Kubernetes : Flannel, Cilium, Calico
-        +---crio            Manage container engine installation, the default AppArmor profile of containers, and the one rootless BuildKit uses
+        +---crio            Manage container engine installation and the default AppArmor profile of containers
         +---csi             Manage storage plugins for Kubernetes : Rook, or local-path on bare metal
         +---gitops          Deploy Argo CD and the CloudNativePG operator, and register the ai-factory root application (skipped unless --gitops-repo is set)
         +---haproxy         Install and configure haproxy on each manager nodes : expose https (port 443) of the cluster and route traffic to ingress controller
@@ -155,10 +155,6 @@ Usage: ./up [options]
 --gitops-ssh-key xxxx             private deploy key for the ai-factory repository
 --llama-api-key xxxx              api key of the llama-server backing the LLM gateway
 --github-token xxxx               GitHub personal access token for the MCP gateway and context graph
---gitlab-backup-passphrase-file xxxx
-                                  file holding the passphrase GitLab's off-site rails-secret copies are encrypted with
---minio-admin-credentials-file xxxx
-                                  yaml file (accessKey, secretKey) of a MinIO admin, to set up GitLab's off-site store
 ```
 
 For example, an install on apple silicon with local repository, custom domain, flannel CNI, and medium sizing
@@ -274,10 +270,6 @@ Usage: ./deploy-to-libvirt [options]
 --gitops-ssh-key xxxx             private deploy key for the ai-factory repository
 --llama-api-key xxxx              api key of the llama-server backing the LLM gateway
 --github-token xxxx               GitHub personal access token for the MCP gateway and context graph
---gitlab-backup-passphrase-file xxxx
-                                  file holding the passphrase GitLab's off-site rails-secret copies are encrypted with
---minio-admin-credentials-file xxxx
-                                  yaml file (accessKey, secretKey) of a MinIO admin, to set up GitLab's off-site store
 --github-runners-app-id xxxx      ID of the GitHub App the ai-factory runners register with; the three
                                   --github-runners-app-* flags and --github-runners-repos enable the GitHub
                                   runner prerequisites together
@@ -374,8 +366,8 @@ What changes compared to the VM paths (one switch, `global_baremetal`, set by th
   `--ingress-interface`: live with `ip addr add`, and persistently as a `/32` in
   `/etc/netplan/60-yakir-ingress.yaml` (rendered with `netplan generate`; never `netplan
   apply` or a networkd reload, which may re-create or reconfigure the link and restart its
-  DHCP client). It is the Kubernetes API endpoint and HAProxy's listen address for 80, 443
-  and 2222. The host's main address stays with the services already on it. No keepalived.
+  DHCP client). It is the Kubernetes API endpoint and HAProxy's listen address for 80 and
+  443. The host's main address stays with the services already on it. No keepalived.
   The ingress NodePorts answer on the loopback only, where HAProxy reaches them, so nothing
   gets past the firewall rules below through them.
 - **Storage**: [local-path](https://github.com/rancher/local-path-provisioner), the default
@@ -412,14 +404,11 @@ What changes compared to the VM paths (one switch, `global_baremetal`, set by th
   (`global_k8s_pod_cidr`, plus Kube-OVN's join network with `--cloud-in-k8s`) reach the host's
   ports 6443, 10250, 9100, 80 and 443 only (`baremetal_host_pod_ports`) and go out through
   it; pod source addresses arriving on `--ingress-interface` are refused first; 80/443 on the
-  ingress address are open to everyone, 6443 and 2222 on the ingress address to
+  ingress address are open to everyone, 6443 on the ingress address to
   `--ingress-allow-cidrs` only. Every CNI plugin takes pod addresses from that range on a
   fresh install (see [where pods get their addresses](#where-pods-get-their-addresses)).
 - **No `kubectl proxy` service**: its unauthenticated cluster-admin endpoint on the loopback
   would be open to every local process of a shared host. Use the admin kubeconfig.
-- **GitLab's objects** live on the S3 server behind `--backup-server`, so `--gitops-repo`
-  needs `--backup-server` and `--minio-admin-credentials-file` (see
-  [GitLab's object storage on bare metal](#gitlabs-object-storage-on-bare-metal)).
 
 ### Prerequisites
 
@@ -429,7 +418,7 @@ What changes compared to the VM paths (one switch, `global_baremetal`, set by th
   it.
 - A filesystem dedicated to the cluster's volumes, mounted at `--local-path-dir`. The run
   refuses a plain directory of the root filesystem.
-- Ports 80, 443, 2222 and 6443 free on the ingress address: a web server already on the host
+- Ports 80, 443 and 6443 free on the ingress address: a web server already on the host
   must listen on the host's own address (`listen 192.0.2.10:443`), not on every address. An
   IPv6-only listener (`[::]:443`, nginx's default `ipv6only=on`) is fine. The run names any
   process in the way before changing anything.
@@ -445,7 +434,7 @@ Usage: ./deploy-to-baremetal [options]
 --host-ip xxxx                    the host's current address, reached over SSH, default is 192.0.2.10
 --ingress-ip xxxx                 a second, free address of the same network, default is 192.0.2.250
 --ingress-interface xxxx          the host interface (netplan bridge or ethernet) taking the ingress address, default is br0
---ingress-allow-cidrs a,b         networks allowed to reach the API and Git over SSH when ufw is active, default is 192.0.2.0/24
+--ingress-allow-cidrs a,b         networks allowed to reach the API when ufw is active, default is 192.0.2.0/24
 --local-path-dir xxxx             mounted filesystem holding the cluster's volumes (local-path), default is /opt/k8s-pvs
 --sizing xxxx                     component set, choices are small / medium / large, default is large
 --ssh-user xxxx                   user Ansible connects as (sudo rights needed), default is $USER
@@ -454,8 +443,7 @@ Usage: ./deploy-to-baremetal [options]
 ```
 
 Every other option (`-c`, `--kube-domain`, the mirrors, `--cert-issuer-type`, `--backup-*`,
-`--gitops-*`, `--llama-api-key`, `--github-token`, `--gitlab-backup-passphrase-file`,
-`--minio-admin-credentials-file`, the `--github-runners-*` flags, `--cloud-in-k8s`, the `--nat-external-*` flags,
+`--gitops-*`, `--llama-api-key`, `--github-token`, the `--github-runners-*` flags, `--cloud-in-k8s`, the `--nat-external-*` flags,
 `--reserved-pod-range`, `--no-pod-range-check`,
 `--ansible-path`, `--ansible-tags`) means what it means for `deploy-to-libvirt`. The NAT
 network must contain the host and ingress addresses, and the NAT gateways attach through
@@ -469,9 +457,7 @@ Example
       --kube-domain k8s.mydomain.io --cert-issuer-type letsencrypt-prod \
       --backup-server https://s3.mydomain.io \
       --backup-access-key velero --backup-access-secret xxxx \
-      --gitops-repo git@github.com:me/ai-factory.git --gitops-ssh-key ~/.ssh/ai-factory \
-      --minio-admin-credentials-file ~/.secrets/minio-admin.yml \
-      --gitlab-backup-passphrase-file ~/.secrets/gitlab-backup.passphrase
+      --gitops-repo git@github.com:me/ai-factory.git --gitops-ssh-key ~/.ssh/ai-factory
 ```
 
 Replaying roles on the live node works as on the VM paths, with `--ansible-tags`. The
@@ -490,17 +476,12 @@ them afterwards needs a rebuild.
   is not retried). Stopping or restarting the mount unit takes the node down with it. It must
   be mounted from `/etc/fstab` (or a `.mount` unit): the run refuses a mount systemd has no
   unit for.
-- **One S3 server holds GitLab's objects and their off-site copies**: losing it loses both.
-  The off-site bucket keeps its object lock.
 - **No high availability**: upgrades and host reboots take the whole cluster down.
 - **One node carries every pod**: the kubelet's limit is raised to 250 (`k8s_max_pods`; its
   default is 110), and charts whose pods may not share a node roll out without a surge. The
   inotify instances a user may hold go from the kernel's 128 to 8192
   (`k8s_inotify_max_user_instances`, in `/etc/sysctl.d/60-yakir-inotify.conf`, tag `inotify`):
   every container running as root shares one budget.
-- **No rootless BuildKit on Ubuntu 26.04**: the user namespace rootlesskit creates is refused
-  (`kernel.apparmor_restrict_unprivileged_userns`). ai-factory runs its daemons as root of a pod
-  user namespace (`hostUsers: false`) instead, which the `buildkitd` profile still covers.
 - Container images live on the root filesystem (`/var/lib/containers`); the kubelet's
   `nodefs`/`imagefs` eviction thresholds protect the host.
 - With `--cloud-in-k8s`, Kube-OVN loads Open vSwitch and adds `ovn0` and iptables rules on the
@@ -533,9 +514,8 @@ carrying over. On the KVM host:
    ```
 4. Move the host's web server from every address to the host's own address (`listen
    192.0.2.10:80;`, `listen 192.0.2.10:443 ssl;`), and reload it.
-5. Merge the GitOps repository's storage change first if it still pins Rook StorageClasses
-   or claims Rook buckets: without it, GitLab's volumes stay `Pending` and its bucket claims
-   fail to sync.
+5. Merge the GitOps repository's storage change first if it still pins Rook StorageClasses:
+   without it, those volumes stay `Pending`.
 6. Run `deploy-to-baremetal`, fetch `/etc/kubernetes/admin.conf` for remote `kubectl` and
    replace `control-plane` with the ingress address in its `server:` line (the name only
    resolves on the node; the API certificate carries both), then re-seed the exported
@@ -627,7 +607,7 @@ metadata:
     reflector.v1.k8s.emberstack.com/reflection-allowed: "true"
     # which namespaces may hold a mirror. Comma separated regexes, each matched
     # against the whole namespace name, so these two entries are exact - while
-    # "ai-.*" would also cover ai-gitlab and ai-runners.
+    # "ai-.*" would also cover every other ai- namespace.
     reflector.v1.k8s.emberstack.com/reflection-allowed-namespaces: "ai-llm,ai-mcp"
     # create the mirrors automatically rather than declaring each one, in these
     # namespaces - which are checked against the allowed list above as well
@@ -776,16 +756,14 @@ a plain `./up` or `./deploy-to-libvirt` behaves exactly as before. When it is se
   --gitops-repo git@github.com:ricofehr/ai-factory.git \
   --gitops-ssh-key ~/.ssh/ai_factory_deploy \
   --llama-api-key xxxxxxxxxxxx \
-  --backup-server https://minio.mydomain.io --backup-access-key xxxx --backup-access-secret xxxx \
-  --gitlab-backup-passphrase-file ~/secrets/gitlab-backup.passphrase \
-  --minio-admin-credentials-file ~/secrets/minio-admin.yml
+  --backup-server https://minio.mydomain.io --backup-access-key xxxx --backup-access-secret xxxx
 ```
 
 Bootstrap secrets are created from these parameters rather than committed to the GitOps
 repository, which keeps `ai-factory` free of credentials. A few are generated in-cluster on
 the first run and reused afterwards, because a new value on a replay would break what
 already uses them: the LiteLLM master key, Keycloak's bootstrap administrator, the context
-graph password, GitLab's Valkey password (`valkey-auth` in `ai-gitlab`), and the two
+graph password, and the two
 credentials of the cloud console below.
 
 - `cloud-portal-oidc`, key `client-secret`: the OIDC client secret the
@@ -807,73 +785,6 @@ rebuilt cluster with a restored Keycloak database, both Secrets are generated an
 configuration writes the new client secret into the realm on its next run, while the
 administrator's password stays whatever it was before the rebuild.
 
-### GitLab's off-site backup store
-
-The factory's GitLab copies its nightly backups off the cluster, to the MinIO behind
-`--backup-server` (the one Velero uses), so a rebuilt cluster can be restored. The gitops role
-sets that store up with **separate MinIO admin credentials** from
-`--minio-admin-credentials-file`, a yaml file on the controller (`accessKey`, `secretKey`).
-They are never written into the cluster. The `--backup-*` keys are, in Velero's Secret, and a
-key that can delete must not live where the backups are meant to survive a compromise. Give
-Velero bucket-scoped keys rather than admin ones.
-
-- a `gitlab-backups` bucket created with **object lock**: every archive is retained in
-  GOVERNANCE mode for `gitops_gitlab_backup_retention_days` (90). A lifecycle rule expires
-  archives after those 90 days, and replaced versions 30 days after they are replaced, but
-  never while they are still locked;
-- a `gitlab-backup` user whose policy can list, read and write that bucket and nothing else:
-  no delete, no bucket configuration, no retention change, no governance bypass. A stolen
-  GitLab key can overwrite an archive, but the original version stays locked for its full
-  retention, so overwriting cannot be used to purge backups;
-- `gitlab-backup-offsite` in `ai-gitlab`: the endpoint, that user's keys and the passphrase.
-  The user's secret is generated once per cluster and re-set on MinIO on every run, so a
-  rebuilt cluster takes over the user and the old cluster's key stops working.
-
-The passphrase encrypts the off-site copies of GitLab's rails secret. It comes from
-`--gitlab-backup-passphrase-file`, a path read on the controller like `--gitops-ssh-key`, so
-it never reaches a command line or shell history. **Keep that file outside the cluster**, for
-example in a password manager: a rebuild loses the Secret, and without the passphrase the
-off-site copies cannot be decrypted. Without the file, or without `--backup-*`, the store is
-not set up and the run says so. GitLab's backup mirror then waits for the secret. Object
-lock can only be chosen when a bucket is created, so a pre-existing `gitlab-backups` bucket
-without it stops the run, rather than leaving the backups unprotected.
-
-MinIO is driven with its `mc` client, downloaded to the controller (linux-amd64) and pinned
-by checksum. Credentials reach it through a 0600 config file in a private temporary
-directory, never through the environment or arguments.
-**MinIO's community server and client are archived**: no security updates, and `dl.min.io`
-no longer serves them. The pinned `mc` is the last release on GitHub. The MinIO server
-itself deserves a replacement plan.
-
-### GitLab's object storage on bare metal
-
-Bare metal has no Rook, so GitLab keeps its objects on the S3 server behind
-`--backup-server`. With `--minio-admin-credentials-file`, the gitops role creates there:
-
-- GitLab's buckets (`gitops_gitlab_object_buckets`: artifacts, LFS, uploads, packages, MR
-  diffs, Terraform state, CI secure files, dependency proxy, registry, backups, tmp, runner
-  cache), each named with the prefix `gitops_gitlab_object_bucket_prefix`, **`factory-`** by
-  default (`factory-gitlab-artifacts`, ...). The prefix keeps GitLab's in-cluster backup
-  staging bucket off the locked off-site `gitlab-backups` bucket of the same server. No object
-  lock: GitLab deletes in its own buckets. Existing buckets keep their objects;
-- a `gitlab-objects` user whose policy, `gitlab-objects-rw`, reads, writes and deletes in
-  `<prefix>gitlab-*` and nothing else. Its secret is generated once per cluster and re-set on
-  every run, with the same takeover warning as the off-site user;
-- the Secret **`gitlab-object-store`** in `ai-gitlab`, the contract with the GitOps
-  repository: `Endpoint` (the `--backup-server` URL), `AccessKey`, `SecretKey` (the key
-  names of Rook's object-user Secret) and `BucketPrefix`.
-
-The GitOps repository has to read that Secret instead of claiming Rook buckets, and its
-PVCs have to use the cluster's default StorageClass instead of a pinned Rook one: that change
-lives in the GitOps repository and must land before the first bare-metal `--gitops-repo`
-deploy.
-
-### Git over SSH
-
-HAProxy on the managers forwards `:2222` (the managers' own sshd keeps 22) to Traefik's
-`gitlab-shell` entrypoint on NodePort `global_ingress_ssh_nodeport` (30022), where the
-factory's GitLab routes it. Clone URLs use `ssh://git@gitlab.<domain>:2222/…`.
-
 ### What the root project is allowed to do
 
 Anything committed under `apps/` is applied with the application controller's rights, so the
@@ -887,8 +798,8 @@ rule the cluster enforces rather than one reviewers have to remember.
 
 The destinations are the factory's own namespaces, plus `kube-gitops` and the ToolHive
 operator's. The cluster-scoped whitelist adds `ValidatingAdmissionPolicy` and its binding to
-the operator kinds: GitLab's chart narrows, by admission policy, the Secret creation RBAC
-cannot narrow by name. Weigh any addition, since each one widens what a commit can do.
+the operator kinds, for the cloud-in-k8s platform's admission policy. Weigh any addition,
+since each one widens what a commit can do.
 
 With `--cloud-in-k8s`, one more destination is admitted: `cloud-in-k8s`, the namespace of
 that platform, which the role creates at Pod Security `baseline`. The project also gains a
@@ -913,65 +824,12 @@ the GitOps repository no longer takes the platform's chart from it. Apply this (
 before the GitOps repository starts deploying the console: the other way round, the console's
 Application is refused by the project and its pod waits for a Secret that does not exist.
 
-One destination is weaker than `baseline`: `ai-build`, the factory's shared BuildKit, is created
-at Pod Security `privileged`, because rootless BuildKit needs seccomp `Unconfined`. The other
-namespaces the role creates for the factory (`gitops_app_namespaces`) enforce `baseline`.
+The namespaces the role creates for the factory (`gitops_app_namespaces`) enforce `baseline`.
 
-### The factory's own apps
-
-The apps the factory builds are not applications of the ai-factory repository. Its delivery
-ApplicationSets generate them from `factory/deployments`, a repository on the cluster's own
-GitLab that CI and agents write to. They belong to a second project, `factory-apps`, with a
-narrower envelope:
-
-- one source, the in-cluster URL of that repository;
-- destinations `prod-*` and `review-*`;
-- no cluster-scoped object but a `Namespace` named `prod-*` or `review-*`, so that a review
-  deployment can own its namespace and remove it when the merge request closes. The name
-  is part of the whitelist: Argo CD checks destinations for namespaced objects only, so a
-  kind-only entry would let a commit adopt, relabel or prune any namespace on the cluster;
-- a **whitelist** of namespaced kinds, exactly what the app chart renders
-  (`gitops_apps_namespaced_allowed`: workloads, ConfigMap, ClusterIP Service,
-  ServiceAccount, PVC, Ingress, Certificate, NetworkPolicy, ResourceQuota, LimitRange, the
-  CloudNativePG Cluster), rather than the root project's blacklist. RBAC, Endpoints,
-  Secrets, cert-manager requests, Traefik or Gateway routes, and any CRD installed later
-  are refused.
-
-Admission policies cover what the project cannot express, whoever writes the object. Each
-matches one kind, so its expressions are type-checked against that kind only:
-
-- `factory-apps-namespaces`: a `prod-*` or `review-*` namespace must enforce Pod Security
-  `baseline` or `restricted`, at the latest version (an older `enforce-version` drops checks),
-  and carry `factory.nextdeploy.io/app-namespace=true`.
-  Even limited to those names, the whitelist would otherwise let a commit create one at
-  `privileged`.
-- `factory-apps-ingress-hosts`, `factory-apps-certificate-hosts`: an Ingress or Certificate
-  in `prod-<app>` may only name
-  `<app>.apps.K8S_DOMAIN`, and in `review-<app>-<mr>` only `<app>-mr-<mr>.review.K8S_DOMAIN`,
-  with no default backend; a Certificate must not be a CA and must come from the ACME
-  ClusterIssuers, never the internal CA. Without it an app could publish the platform's own
-  hostnames (GitLab, Argo CD, Keycloak) on the shared Traefik and capture their traffic.
-- `factory-apps-quotas`, `factory-apps-pods`, `factory-apps-services`, `factory-apps-routing`:
-  an app namespace's ResourceQuota may grant at most
-  `gitops_apps_quota_max` (4 CPU and 8 Gi requested, 16 Gi of memory limits, 100 Gi of
-  storage, 10 PVCs, 30 pods) and may not be scoped; app pods may not have a positive
-  priority; Services must be ClusterIP with no external IPs (CVE-2020-8554); Traefik and
-  Gateway API objects are refused.
-- `factory-apps-quota-required`: no pod is admitted in an app namespace unless its labelled
-  ResourceQuota exists (a parameterized policy, `parameterNotFoundAction: Deny`), so dropping
-  the quota from the chart stops new pods rather than lifting the cap. One box runs
-  everything.
-
-Rootless BuildKit also needs user namespaces, which Ubuntu 24.04 denies to unconfined
-processes (`kernel.apparmor_restrict_unprivileged_userns=1`). The `crio` role installs an
-AppArmor profile, `buildkitd`, that grants only that permission; the BuildKit pod opts into it
-by name. The profile is installed only where the gitops role runs, since that role brings the
-policy that guards it. Pod Security baseline admits any Localhost profile, and Ubuntu ships
-other unconfined profiles granting user namespaces (rootlesskit, podman, ...), so the
-`localhost-apparmor-profiles`
-admission policy refuses any Localhost profile to every pod outside `ai-build` (and
-`kube-system`, where creating a pod already amounts to cluster admin). On a live cluster the
-profile is applied with `--ansible-tags apparmor`.
+Pod Security baseline admits any Localhost AppArmor profile, by name, and Ubuntu ships
+unconfined profiles granting user namespaces (rootlesskit, podman, ...): the
+`localhost-apparmor-profiles` admission policy refuses a Localhost profile to every pod outside
+`kube-system`, where creating a pod already amounts to cluster admin.
 
 Every container that asks for the runtime's default profile gets `yakir-container`, which the
 `crio` role loads and sets as cri-o's default, on every deployment path. Its rules are those of
@@ -1100,6 +958,35 @@ Once Argo CD is up, get the initial admin password with
 kubectl -n kube-gitops get secret argocd-initial-admin-secret \
   -o jsonpath='{.data.password}' | base64 -d
 ```
+
+### Removing the GitLab-era leftovers
+
+The gitops role no longer sets up GitLab, its runners, BuildKit or the `factory-apps`
+delivery project, and HAProxy and Traefik no longer carry Git over SSH. A cluster deployed
+before keeps what those versions created. Once ai-factory has removed its GitLab applications,
+delete it by hand, once. First replay `haproxy`, `ingress` and `gitops`
+(`--ansible-tags haproxy,ingress,gitops`) with the two flags removed from any wrapper (the
+scripts refuse `--gitlab-backup-passphrase-file` and `--minio-admin-credentials-file` now):
+HAProxy and Traefik drop port 2222, the root project drops the three namespaces from its
+destinations, and the Localhost AppArmor policy is replaced without its build-namespace
+exception. Then:
+
+```bash
+kubectl delete namespace ai-gitlab ai-runners ai-build
+kubectl -n kube-gitops delete appproject factory-apps
+for p in namespaces ingress-hosts certificate-hosts quotas pods services routing quota-required hosts resources; do
+  kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy "factory-apps-$p" --ignore-not-found
+done
+# on every node
+sudo apparmor_parser -R /etc/apparmor.d/buildkitd; sudo rm -f /etc/apparmor.d/buildkitd
+# on bare metal, the yakir ufw rules of 2222 on the ingress address
+sudo ufw status numbered | grep 'yakir ingress' | grep -w 2222   # then: sudo ufw delete <number>, highest first
+```
+
+On the S3 server, with an admin alias (`mc`), delete what the role created there: the
+`factory-gitlab-*` buckets, the `gitlab-objects` user and its `gitlab-objects-rw` policy, the
+`gitlab-backup` user and its `gitlab-backup-writer` policy, and the object-locked
+`gitlab-backups` bucket (its GOVERNANCE lock needs `--bypass`, or let its retention run out).
 
 ## cloud-in-k8s prerequisites
 

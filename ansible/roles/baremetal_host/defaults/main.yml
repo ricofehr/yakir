@@ -5,8 +5,8 @@
 baremetal_host_ingress_ip: ""
 # The host interface it is added to (a netplan bridge or ethernet).
 baremetal_host_ingress_interface: ""
-# Comma separated networks allowed to reach the API (6443) and Git over SSH
-# (2222) on the ingress address when ufw is active. 80/443 are open to all.
+# Comma separated networks allowed to reach the API (6443) on the ingress
+# address when ufw is active. 80/443 are open to all.
 baremetal_host_ingress_allow_cidrs: ""
 baremetal_host_local_path_dir: "/opt/k8s-pvs"
 # Units that must not start without the filesystem mounted on it.
@@ -29,7 +29,6 @@ baremetal_host_netplan_file: "/etc/netplan/60-yakir-ingress.yaml"
 baremetal_host_ingress_ports:
   80: haproxy
   443: haproxy
-  2222: haproxy
   6443: kube-apiserver
 # CPU weight of the host's system and user slices. The kubelet gives the pods'
 # slice a weight sized from allocatable CPU (around 900 for 24 allocatable cores) and
