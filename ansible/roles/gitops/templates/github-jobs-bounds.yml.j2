@@ -1,0 +1,23 @@
+# The quota caps cpu and memory requests, memory limits and ephemeral storage,
+# so every container needs them; the LimitRange gives them to the containers
+# that set none (service containers among them). No PVC may exist, which backs
+# the pods policy's refusal of persistentVolumeClaim volumes.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: github-jobs-limits
+  namespace: {{ item }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest: {{ gitops_github_jobs_limits.defaultRequest | to_json }}
+      default: {{ gitops_github_jobs_limits.default | to_json }}
+      max: {{ gitops_github_jobs_limits.max | to_json }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: github-jobs-quota
+  namespace: {{ item }}
+spec:
+  hard: {{ gitops_github_jobs_quota | to_json }}

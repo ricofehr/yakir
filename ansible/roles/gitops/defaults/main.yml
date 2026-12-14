@@ -76,6 +76,62 @@ gitops_project_source_repos: >-
   {{ [gitops_repo_url]
      + ([gitops_cloud_in_k8s_repo_url] if gitops_cloud_in_k8s_enabled | bool else []) }}
 
+# The GitHub Actions runners the GitOps repository deploys with ARC, off until
+# the three App values and the repository list below are set (all of them, or
+# none). The App ID and the installation ID are not secret; the key file is a
+# path on the ansible controller, read there, so the key never passes through a
+# command line.
+gitops_github_runners_app_id: ""
+gitops_github_runners_app_installation_id: ""
+gitops_github_runners_app_key_file: ""
+gitops_github_runners_enabled: "{{ gitops_github_runners_app_id | string | length > 0 }}"
+# One job namespace per repository: the only namespace its runner's service
+# account is bound in. Each name must match a scale set of the GitOps
+# repository's charts/github-runners. Empty here: which repositories an
+# installation runs is its own business, given by --github-runners-repos.
+gitops_github_runners_repos: []
+# The ARC controller and its listeners; the runner pods and the App credential,
+# where no workflow holds any right.
+gitops_github_runners_controller_namespace: "arc-system"
+gitops_github_runners_namespace: "ai-gh-runners"
+gitops_github_runners_job_namespaces: >-
+  {{ gitops_github_runners_repos | map('regex_replace', '^', gitops_github_jobs_namespace_prefix) | list }}
+gitops_github_runners_namespaces: >-
+  {{ [gitops_github_runners_controller_namespace, gitops_github_runners_namespace]
+     + gitops_github_runners_job_namespaces }}
+# The longest a job pod may live: the runner hook's template sets this deadline,
+# so a pod a step leaves behind ends anyway.
+gitops_github_jobs_max_deadline_seconds: 21600
+# Per container in a job namespace. Service containers get these defaults: the
+# hook's template cannot name their resources. No default cpu limit is set, so
+# the API server defaults it to the cpu max.
+gitops_github_jobs_limits:
+  defaultRequest:
+    cpu: "100m"
+    memory: "128Mi"
+    ephemeral-storage: "256Mi"
+  default:
+    memory: "1Gi"
+    ephemeral-storage: "2Gi"
+  max:
+    cpu: "2"
+    memory: "4Gi"
+    ephemeral-storage: "10Gi"
+# Per job namespace: what a step holding the runner's token can start there.
+# Ephemeral storage is capped on limits too: requests alone would let many
+# containers with tiny requests each write up to the per-container max. The
+# Secret count keeps a workflow from filling etcd with the Secrets its token may
+# create (the hook writes a few per job).
+gitops_github_jobs_quota:
+  pods: "8"
+  requests.cpu: "4"
+  requests.memory: "8Gi"
+  limits.memory: "16Gi"
+  requests.ephemeral-storage: "20Gi"
+  limits.ephemeral-storage: "40Gi"
+  persistentvolumeclaims: "0"
+  secrets: "32"
+
 # Application workload namespaces where NextSRE deploys read-only RBAC roles.
 # Permitted as destinations in the root AppProject, but excluded from
 # clusterResourceWhitelist so the factory cannot manage/adopt the namespaces.
@@ -83,10 +139,13 @@ gitops_watched_app_namespaces:
   - "prod-hello"
 
 # Destinations permitted for the ai-factory AppProject. Includes factory-managed
-# namespaces plus application workload namespaces watched by NextSRE.
+# namespaces plus application workload namespaces watched by NextSRE. The
+# console's and the GitHub runners' namespaces are destinations only, never
+# whitelisted Namespace names: their Pod Security level stays this role's.
 gitops_project_destinations: >-
   {{ gitops_project_namespaces + gitops_watched_app_namespaces
-     + ([gitops_cloud_console_namespace] if gitops_cloud_in_k8s_enabled | bool else []) }}
+     + ([gitops_cloud_console_namespace] if gitops_cloud_in_k8s_enabled | bool else [])
+     + (gitops_github_runners_namespaces if gitops_github_runners_enabled | bool else []) }}
 # The factory's shared BuildKit. Rootless BuildKit needs seccomp Unconfined, which
 # Pod Security baseline refuses, so this namespace is created at privileged.
 # The weight of the destination note above applies doubly: the ai-factory

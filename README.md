@@ -278,6 +278,14 @@ Usage: ./deploy-to-libvirt [options]
                                   file holding the passphrase GitLab's off-site rails-secret copies are encrypted with
 --minio-admin-credentials-file xxxx
                                   yaml file (accessKey, secretKey) of a MinIO admin, to set up GitLab's off-site store
+--github-runners-app-id xxxx      ID of the GitHub App the ai-factory runners register with; the three
+                                  --github-runners-app-* flags and --github-runners-repos enable the GitHub
+                                  runner prerequisites together
+--github-runners-app-installation-id xxxx
+                                  ID of that App's installation
+--github-runners-app-key-file xxxx
+                                  file holding that App's private key (.pem)
+--github-runners-repos a,b        repositories with a runner scale set, each getting a job namespace ai-gh-jobs-<name>
 --cloud-in-k8s                    install the cloud-in-k8s prerequisites (shared CNI directory, Kube-OVN, Multus, CDI, KubeVirt);
                                   once given for a cluster, give it on every later run
 --nat-external-cidr xxxx          network the NAT gateways take their external addresses from: the nodes' own network,
@@ -425,7 +433,7 @@ Usage: ./deploy-to-baremetal [options]
 
 Every other option (`-c`, `--kube-domain`, the mirrors, `--cert-issuer-type`, `--backup-*`,
 `--gitops-*`, `--llama-api-key`, `--github-token`, `--gitlab-backup-passphrase-file`,
-`--minio-admin-credentials-file`, `--cloud-in-k8s`, the `--nat-external-*` flags,
+`--minio-admin-credentials-file`, the `--github-runners-*` flags, `--cloud-in-k8s`, the `--nat-external-*` flags,
 `--reserved-pod-range`, `--no-pod-range-check`,
 `--ansible-path`, `--ansible-tags`) means what it means for `deploy-to-libvirt`. The NAT
 network must contain the host and ingress addresses, and the NAT gateways attach through
@@ -948,6 +956,102 @@ on `unconfined`: recent Ubuntu kernels apply a container's profile that way
 `crio-default` the processes of one container could then no longer signal one another
 (PostgreSQL 18 hangs at initdb). Containers already running keep their profile until they are
 recreated. `--ansible-tags apparmor` applies it to a live cluster and restarts cri-o.
+
+### GitHub Actions runners
+
+The ai-factory repository deploys self-hosted GitHub Actions runners with ARC: one scale set
+per repository, ephemeral runner pods, and job pods for a job's `container:`, `services:` and
+`docker://` steps. What it cannot render itself comes from this role. It is off unless the four
+flags are given together, with `--gitops-repo`:
+
+| Flag | Variable |
+|------|----------|
+| `--github-runners-app-id` | `gitops_github_runners_app_id` |
+| `--github-runners-app-installation-id` | `gitops_github_runners_app_installation_id` |
+| `--github-runners-app-key-file` | `gitops_github_runners_app_key_file`, a path on the controller |
+| `--github-runners-repos a,b` | `gitops_github_runners_repos`, the repositories with a scale set (empty by default) |
+
+The deploy scripts refuse some of them without the others, an unreadable key file, and a
+repository name that cannot be part of a namespace name, before anything is built; the role
+refuses the same partial set. The key file's path is made absolute. Neither ID is secret; the
+key is read on the controller and never passes through a command line. **The flags are permanent**, like
+`--cloud-in-k8s`: a later `gitops` run without them drops the namespaces below from the project,
+and Argo CD then refuses the runner Applications (nothing is deleted). Keep them in the wrapper
+you deploy with.
+
+With them, the role creates:
+
+- **Namespaces**, all at Pod Security `baseline`: `arc-system` (the ARC controller and its
+  listeners), `ai-gh-runners` (the scale sets and runner pods, where no workflow holds any
+  right), and `ai-gh-jobs-<repository>` for each name given to `--github-runners-repos`, the
+  only namespace that repository's runner may act in. They are destinations of the root
+  project but not whitelisted Namespace names, like `gcloud-console`, so the project cannot
+  relabel them. That is not a boundary against the ai-factory repository itself, whose project
+  already admits ClusterRoleBindings and admission policies: these guards are against workflow
+  code.
+  - **Adding a repository**: add it to `--github-runners-repos` and run `gitops`, then add its
+    scale set in the ai-factory repository.
+  - **Removing one**: remove its scale set in the ai-factory repository first and let Argo CD
+    prune it (its Role and RoleBinding go with it), then drop it from the flag and run
+    `gitops`, then delete its `ai-gh-jobs-<repository>` namespace. The policies below match
+    every namespace starting with `ai-gh-jobs-`, listed or not, so a namespace left behind
+    stays guarded.
+- **The Secret `github-runners-app`** in `ai-gh-runners` only, type Opaque, keys
+  `github_app_id`, `github_app_installation_id` and `github_app_private_key`: the credential
+  every scale set names. The App needs repository *Administration: read and write* and
+  *Metadata: read*, which is why it lives where no workflow has any right.
+- **`github-jobs-pods`**, an admission policy on every pod created in a namespace starting with
+  `ai-gh-jobs-`, whoever creates it, a controller included. A pod is refused unless:
+  - `hostUsers` is `false`;
+  - it runs as `github-runner-job` with `automountServiceAccountToken: false`;
+  - its volumes are only `emptyDir`, `configMap`, `secret`, `downwardAPI` or `projected`, and
+    projected sources only `configMap`, `secret` or `downwardAPI` (no service account token);
+  - it requests only `cpu`, `memory` and `ephemeral-storage` (no device plugin resource such
+    as KubeVirt's `kvm`, which needs no host path and so passes Pod Security, no hugepages, no
+    resource claim);
+  - neither the pod nor any container uses a `Localhost` seccomp profile, which Pod Security
+    baseline admits;
+  - its resolved priority is not positive (`system-*` classes are refused);
+  - `activeDeadlineSeconds` is set, at most `gitops_github_jobs_max_deadline_seconds` (21600).
+
+  The runner hook's job pods meet all of these.
+- **`github-jobs-secrets`**, a second policy on the same `ai-gh-jobs-*` namespaces, refusing Secrets of type
+  `kubernetes.io/service-account-token`: no workflow can mint a long-lived token there.
+- **In each job namespace**, a LimitRange `github-jobs-limits` (`gitops_github_jobs_limits`:
+  container defaults of 100m CPU, 128Mi memory and 256Mi ephemeral storage requested, 1Gi
+  memory and 2Gi ephemeral storage as limits; at most 2 CPU, 4Gi memory and 10Gi ephemeral
+  storage per container; with no default CPU limit, the API server uses the maximum) and a
+  ResourceQuota `github-jobs-quota` (`gitops_github_jobs_quota`: 8 pods, 4 CPU and 8Gi memory
+  requested, 16Gi of memory limits, 20Gi of ephemeral storage requested and 40Gi as limits,
+  32 Secrets, no PVC). The Secret cap keeps a workflow from filling etcd, which stops every
+  write in the cluster. The project denies both kinds to the ai-factory repository.
+- **Not set here: a PID limit.** Nothing in yakir sets the kubelet's `podPidsLimit`, so a
+  fork bomb in a job pod can exhaust the host's process table. Set one before public
+  repositories run their workflows on these runners.
+
+Apply it with `--ansible-tags gitops` **before** the ai-factory change deploying the runners is
+merged: the other way round, its Applications are refused by the project and the scale sets wait
+for a Secret that does not exist. Check the result:
+
+```bash
+kubectl get ns -l pod-security.kubernetes.io/enforce=baseline | grep -E 'arc-system|ai-gh-'
+kubectl -n ai-gh-runners get secret github-runners-app
+kubectl get validatingadmissionpolicy github-jobs-pods github-jobs-secrets \
+  -o jsonpath='{range .items[*]}{.metadata.name}: {.status.typeChecking}{"\n"}{end}'
+```
+
+**Rotating the key**: replace the file and run `--ansible-tags gitops` again; ARC reads the
+Secret when a listener starts, so then restart the listeners
+(`kubectl -n arc-system delete pod -l app.kubernetes.io/component=runner-scale-set-listener`).
+
+**Reverting**, in this order:
+
+1. Remove the runner Applications from the ai-factory repository (scale sets first, then the
+   controller) while the project still admits them, so ARC clears its finalizers.
+2. Run `--ansible-tags gitops` without the four flags: the project drops the namespaces.
+3. `kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy github-jobs-pods github-jobs-secrets`
+4. Delete the namespaces `arc-system`, `ai-gh-runners` and `ai-gh-jobs-*`, which takes the
+   Secret, the LimitRanges and the quotas with them.
 
 ### Applying to a live cluster
 

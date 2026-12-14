@@ -34,6 +34,10 @@ declare LLAMA_API_KEY=""
 declare GITHUB_TOKEN=""
 declare GITLAB_BACKUP_PASSPHRASE_FILE=""
 declare MINIO_ADMIN_CREDENTIALS_FILE=""
+declare GITHUB_RUNNERS_APP_ID=""
+declare GITHUB_RUNNERS_APP_INSTALLATION_ID=""
+declare GITHUB_RUNNERS_APP_KEY_FILE=""
+declare GITHUB_RUNNERS_REPOS=""
 declare ANSIBLE_TAGS=""
 declare -a ANSIBLE_TAGS_PARAM=()
 declare CLOUD_IN_K8S=""
@@ -75,6 +79,14 @@ Usage: $0 [options]
                                   file holding the passphrase GitLab's off-site rails-secret copies are encrypted with
 --minio-admin-credentials-file xxxx
                                   yaml file (accessKey, secretKey) of a MinIO admin, to set up GitLab's off-site store
+--github-runners-app-id xxxx      ID of the GitHub App the ai-factory runners register with; the three
+                                  --github-runners-app-* flags and --github-runners-repos enable the GitHub
+                                  runner prerequisites together
+--github-runners-app-installation-id xxxx
+                                  ID of that App's installation
+--github-runners-app-key-file xxxx
+                                  file holding that App's private key (.pem)
+--github-runners-repos a,b        repositories with a runner scale set, each getting a job namespace ai-gh-jobs-<name>
 --cloud-in-k8s                    install the cloud-in-k8s prerequisites (shared CNI directory, Kube-OVN, Multus, CDI, KubeVirt);
                                   once given for a cluster, give it on every later run
 --nat-external-cidr xxxx          network the NAT gateways take their external addresses from: the nodes' own network,
@@ -205,6 +217,26 @@ while (($# > 0)); do
       MINIO_ADMIN_CREDENTIALS_FILE="$1"
       shift
       ;;
+    --github-runners-app-id)
+      shift
+      GITHUB_RUNNERS_APP_ID="$1"
+      shift
+      ;;
+    --github-runners-app-installation-id)
+      shift
+      GITHUB_RUNNERS_APP_INSTALLATION_ID="$1"
+      shift
+      ;;
+    --github-runners-app-key-file)
+      shift
+      GITHUB_RUNNERS_APP_KEY_FILE="$1"
+      shift
+      ;;
+    --github-runners-repos)
+      shift
+      GITHUB_RUNNERS_REPOS="$1"
+      shift
+      ;;
     --cloud-in-k8s)
       shift
       CLOUD_IN_K8S="true"
@@ -295,6 +327,38 @@ if [[ -n "$GITLAB_BACKUP_PASSPHRASE_FILE$MINIO_ADMIN_CREDENTIALS_FILE" ]]; then
   fi
 fi
 
+# The GitHub runner prerequisites take the App's three values and the repository
+# list together, and are part of the gitops role: checked here, before anything
+# is built.
+if [[ -n "$GITHUB_RUNNERS_APP_ID$GITHUB_RUNNERS_APP_INSTALLATION_ID$GITHUB_RUNNERS_APP_KEY_FILE$GITHUB_RUNNERS_REPOS" ]]; then
+  declare -a missing_runner_flags=()
+  [[ -z "$GITHUB_RUNNERS_APP_ID" ]] && missing_runner_flags+=(--github-runners-app-id)
+  [[ -z "$GITHUB_RUNNERS_APP_INSTALLATION_ID" ]] && missing_runner_flags+=(--github-runners-app-installation-id)
+  [[ -z "$GITHUB_RUNNERS_APP_KEY_FILE" ]] && missing_runner_flags+=(--github-runners-app-key-file)
+  [[ -z "$GITHUB_RUNNERS_REPOS" ]] && missing_runner_flags+=(--github-runners-repos)
+  [[ -z "$GITOPS_REPO" ]] && missing_runner_flags+=(--gitops-repo)
+  if ((${#missing_runner_flags[@]} > 0)); then
+    echo "The GitHub runner prerequisites also need: ${missing_runner_flags[*]}"
+    deployhelp
+  fi
+  if [[ ! -r "$GITHUB_RUNNERS_APP_KEY_FILE" ]]; then
+    echo "cannot read $GITHUB_RUNNERS_APP_KEY_FILE"
+    deployhelp
+  fi
+  # Absolute, because ansible runs from ansible/ and looks a relative path up
+  # in the role's directories.
+  GITHUB_RUNNERS_APP_KEY_FILE="$(realpath "$GITHUB_RUNNERS_APP_KEY_FILE")"
+  # Each name becomes part of a namespace name (a DNS label of at most 63).
+  # Validated names need no quoting inside the JSON extra var below.
+  IFS=',' read -r -a runner_repos <<<"$GITHUB_RUNNERS_REPOS"
+  for repo in "${runner_repos[@]}"; do
+    if [[ ! "$repo" =~ ^[a-z0-9]([a-z0-9-]{0,50}[a-z0-9])?$ ]]; then
+      echo "--github-runners-repos: '$repo' is not a lowercase name of at most 52 characters (letters, digits, -)"
+      deployhelp
+    fi
+  done
+fi
+
 # Define mirror parameters. An array keeps each -e a single argument, so a value
 # carrying a space cannot split into two.
 [[ -n "$MIRROR_REGISTRY" ]] && MIRROR_PARAMS+=(-e "crio_mirror=$MIRROR_REGISTRY")
@@ -314,6 +378,13 @@ fi
 # or shell history. Same reason --gitops-ssh-key takes a path rather than a value.
 [[ -n "$GITLAB_BACKUP_PASSPHRASE_FILE" ]] && GITOPS_PARAMS+=(-e "gitops_gitlab_backup_passphrase_file=$GITLAB_BACKUP_PASSPHRASE_FILE")
 [[ -n "$MINIO_ADMIN_CREDENTIALS_FILE" ]] && GITOPS_PARAMS+=(-e "gitops_minio_admin_credentials_file=$MINIO_ADMIN_CREDENTIALS_FILE")
+# The App's IDs are not secret; its key travels as a path, like the files above.
+if [[ -n "$GITHUB_RUNNERS_APP_ID" ]]; then
+  GITOPS_PARAMS+=(-e "gitops_github_runners_app_id=$GITHUB_RUNNERS_APP_ID"
+    -e "gitops_github_runners_app_installation_id=$GITHUB_RUNNERS_APP_INSTALLATION_ID"
+    -e "gitops_github_runners_app_key_file=$GITHUB_RUNNERS_APP_KEY_FILE"
+    -e "{\"gitops_github_runners_repos\": [\"${GITHUB_RUNNERS_REPOS//,/\",\"}\"]}")
+fi
 # Define the cloud-in-k8s parameters. Without --cloud-in-k8s the playbook skips
 # its roles and leaves the CNI as it is. The NAT gateways reach the external
 # network through the same interface keepalived uses.

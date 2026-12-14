@@ -1,5 +1,24 @@
 ---
 
+# First, before anything changes: one runner value without the others would
+# otherwise leave the runners silently off, or the Secret without its key, at
+# the very end of a long run.
+- name: Check the GitHub runners' values are all set or all empty
+  ansible.builtin.assert:
+    that: gitops_github_runners_missing | length in [0, 4]
+    fail_msg: >-
+      The GitHub runners need their four values together; missing:
+      {{ gitops_github_runners_missing | join(', ') }}.
+    quiet: true
+  vars:
+    gitops_github_runners_missing: >-
+      {{ {'--github-runners-app-id': gitops_github_runners_app_id,
+          '--github-runners-app-installation-id': gitops_github_runners_app_installation_id,
+          '--github-runners-app-key-file': gitops_github_runners_app_key_file}
+         | dict2items | selectattr('value', 'string') | selectattr('value', 'equalto', '')
+         | map(attribute='key') | list
+         + (['--github-runners-repos'] if gitops_github_runners_repos | length == 0 else []) }}
+
 - name: Create gitops namespace
   kubernetes.core.k8s:
     name: "{{ gitops_namespace }}"
@@ -563,6 +582,11 @@
 
 - name: Bootstrap GitLab's credentials and its off-site backup store
   ansible.builtin.import_tasks: gitlab.yml
+
+# Before the project: the runner Applications sync once it admits their
+# namespaces, and their pods must meet the job guards from the first one.
+- name: Set up the GitHub runners' prerequisites
+  ansible.builtin.import_tasks: github_runners.yml
 
 - name: Deploy the ai-factory application project
   kubernetes.core.k8s:
