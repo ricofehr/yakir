@@ -338,6 +338,28 @@ until they are rebuilt. Check with:
 kubectl -n kube-cilium get configmap cilium-config -o jsonpath='{.data.cluster-pool-ipv4-cidr}'
 ```
 
+### Pod MTU
+
+The `cni` role hands Cilium the MTU of the network under the pods, `cni_cilium_mtu`, by default
+the MTU of the default-route interface of the host it runs from. Cilium subtracts its tunnel
+overhead itself, from the pods' routes: on a 1500 uplink, a VXLAN pod's `eth0` has 1500 and
+its routes `mtu 1450`, which sets the TCP MSS it advertises. Left to itself, Cilium finds no native
+device on a node whose uplink is a Linux bridge (the bare-metal setup), falls back to the
+loopback and gives pods an MTU of 65520: some remote hosts then stall a transfer after its
+first packets. Set `cni_cilium_mtu` in `ansible/group_vars/leader/cni`
+when the uplink is not the default-route interface, or when every node does not share its MTU.
+
+The agents read the MTU at start. The role records the value on their pod template and
+restarts them, node by node, when it changes: once on a cluster built before the value was
+recorded, and once right after a fresh install. Running pods keep the MTU they were created
+with: after a run that changed it, restart every workload (or reboot the node), so old and
+new pods do not mix.
+Check with:
+
+```bash
+kubectl -n kube-cilium get configmap cilium-config -o jsonpath='{.data.mtu}'
+```
+
 ## Bare-metal deployment
 
 `deploy-to-baremetal` installs the cluster straight on an existing Ubuntu host, as a single
