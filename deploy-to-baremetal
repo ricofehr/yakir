@@ -35,8 +35,6 @@ declare GITOPS_SSH_KEY=""
 declare -a GITOPS_PARAMS=()
 declare LLAMA_API_KEY=""
 declare GITHUB_TOKEN=""
-declare GITLAB_BACKUP_PASSPHRASE_FILE=""
-declare MINIO_ADMIN_CREDENTIALS_FILE=""
 declare GITHUB_RUNNERS_APP_ID=""
 declare GITHUB_RUNNERS_APP_INSTALLATION_ID=""
 declare GITHUB_RUNNERS_APP_KEY_FILE=""
@@ -59,10 +57,10 @@ Usage: $0 [options]
 Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
 -h                                this is some help text.
 --host-ip xxxx                    the host's current address, reached over SSH, default is $HOST_IP
---ingress-ip xxxx                 a second, free address of the same network: Kubernetes API and HAProxy (80/443/2222),
+--ingress-ip xxxx                 a second, free address of the same network: Kubernetes API and HAProxy (80/443),
                                   added to --ingress-interface, default is $INGRESS_IP
 --ingress-interface xxxx          the host interface (netplan bridge or ethernet) taking the ingress address, default is $INGRESS_INTERFACE
---ingress-allow-cidrs a,b         networks allowed to reach the API and Git over SSH when ufw is active, default is $INGRESS_ALLOW_CIDRS
+--ingress-allow-cidrs a,b         networks allowed to reach the API when ufw is active, default is $INGRESS_ALLOW_CIDRS
 --local-path-dir xxxx             mounted filesystem holding the cluster's volumes (local-path), default is $LOCAL_PATH_DIR
 --sizing xxxx                     component set, choices are small / medium / large, default is $SIZING
 --ssh-user xxxx                   user Ansible connects as (sudo rights needed), default is \$USER
@@ -75,20 +73,15 @@ Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
 --apt-repository-mirror xxxx      mirror repository URL for apt packages
 --pypi-repository-mirror xxxx     mirror repository URL for pypi packages
 --cert-issuer-type xxxx           Issuer for managing SSL certs, choices are my-ca-issuer (default), letsencrypt-staging, letsencrypt-prod
---backup-server xxxx              External S3 Server (MinIO / AWS S3) URL; also holds GitLab's objects with --gitops-repo
+--backup-server xxxx              External S3 Server (MinIO / AWS S3) URL
 --backup-access-key xxxx          S3 Access Key Id
 --backup-access-secret xxxx       S3 Access Key Secret
 --backup-region xxxx              S3 Bucket Region, default is $BACKUP_REGION
 --gitops-repo xxxx                ai-factory git repository url; enables the gitops role when set
-                                  (needs --backup-server and --minio-admin-credentials-file)
 --gitops-branch xxxx              ai-factory git branch, default is $GITOPS_BRANCH
 --gitops-ssh-key xxxx             private deploy key for the ai-factory repository
 --llama-api-key xxxx              api key of the llama-server backing the LLM gateway
 --github-token xxxx               GitHub personal access token for the MCP gateway and context graph
---gitlab-backup-passphrase-file xxxx
-                                  file holding the passphrase GitLab's off-site rails-secret copies are encrypted with
---minio-admin-credentials-file xxxx
-                                  yaml file (accessKey, secretKey) of a MinIO admin, to set up GitLab's buckets and off-site store
 --github-runners-app-id xxxx      ID of the GitHub App the ai-factory runners register with; the three
                                   --github-runners-app-* flags and --github-runners-repos enable the GitHub
                                   runner prerequisites together
@@ -241,16 +234,6 @@ while (($# > 0)); do
       GITHUB_TOKEN="$1"
       shift
       ;;
-    --gitlab-backup-passphrase-file)
-      shift
-      GITLAB_BACKUP_PASSPHRASE_FILE="$1"
-      shift
-      ;;
-    --minio-admin-credentials-file)
-      shift
-      MINIO_ADMIN_CREDENTIALS_FILE="$1"
-      shift
-      ;;
     --github-runners-app-id)
       shift
       GITHUB_RUNNERS_APP_ID="$1"
@@ -369,24 +352,6 @@ fi
 check_nat_external_network "$HOST_IP" "$INGRESS_IP"
 check_reserved_pod_range
 
-# Bare metal has no Rook: GitLab keeps its objects on the S3 server, which the
-# gitops role sets up with the admin credentials. Checked here because that
-# role is the very last thing the playbook runs.
-if [[ -n "$GITOPS_REPO" && ( -z "$BACKUP_SERVER_URL" || -z "$MINIO_ADMIN_CREDENTIALS_FILE" ) ]]; then
-  echo "GitLab's object storage needs --backup-server and --minio-admin-credentials-file with --gitops-repo"
-  deployhelp
-fi
-for offsite_file in "$GITLAB_BACKUP_PASSPHRASE_FILE" "$MINIO_ADMIN_CREDENTIALS_FILE"; do
-  if [[ -n "$offsite_file" && ! -r "$offsite_file" ]]; then
-    echo "cannot read $offsite_file"
-    deployhelp
-  fi
-done
-if [[ -n "$GITLAB_BACKUP_PASSPHRASE_FILE$MINIO_ADMIN_CREDENTIALS_FILE" && -z "$GITOPS_REPO" ]]; then
-  echo "--gitlab-backup-passphrase-file and --minio-admin-credentials-file set up GitLab's stores: they need --gitops-repo"
-  deployhelp
-fi
-
 # The GitHub runner prerequisites take the App's three values and the repository
 # list together, and are part of the gitops role: checked here, before anything
 # is built.
@@ -432,10 +397,7 @@ fi
 [[ -n "$GITOPS_SSH_KEY" ]] && GITOPS_PARAMS+=(-e "gitops_repo_ssh_key=$GITOPS_SSH_KEY")
 [[ -n "$LLAMA_API_KEY" ]] && GITOPS_PARAMS+=(-e "gitops_llama_api_key=$LLAMA_API_KEY")
 [[ -n "$GITHUB_TOKEN" ]] && GITOPS_PARAMS+=(-e "gitops_github_token=$GITHUB_TOKEN")
-# Only paths travel as extra vars; the secrets themselves never enter argv.
-[[ -n "$GITLAB_BACKUP_PASSPHRASE_FILE" ]] && GITOPS_PARAMS+=(-e "gitops_gitlab_backup_passphrase_file=$GITLAB_BACKUP_PASSPHRASE_FILE")
-[[ -n "$MINIO_ADMIN_CREDENTIALS_FILE" ]] && GITOPS_PARAMS+=(-e "gitops_minio_admin_credentials_file=$MINIO_ADMIN_CREDENTIALS_FILE")
-# The App's IDs are not secret; its key travels as a path, like the files above.
+# The App's IDs are not secret; its key travels as a path, like --gitops-ssh-key.
 if [[ -n "$GITHUB_RUNNERS_APP_ID" ]]; then
   GITOPS_PARAMS+=(-e "gitops_github_runners_app_id=$GITHUB_RUNNERS_APP_ID"
     -e "gitops_github_runners_app_installation_id=$GITHUB_RUNNERS_APP_INSTALLATION_ID"

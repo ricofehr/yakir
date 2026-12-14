@@ -24,8 +24,6 @@ declare GITOPS_SSH_KEY=""
 declare -a GITOPS_PARAMS=()
 declare LLAMA_API_KEY=""
 declare GITHUB_TOKEN=""
-declare GITLAB_BACKUP_PASSPHRASE_FILE=""
-declare MINIO_ADMIN_CREDENTIALS_FILE=""
 declare SSH_PARAMS="-C -o ControlMaster=auto -o ControlPersist=60s -o ConnectTimeout=30 -o ConnectionAttempts=5 -o StrictHostKeyChecking=no"
 declare KEEPALIVED_PASSWORD=""
 KEEPALIVED_PASSWORD="$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 8 ; echo '')"
@@ -58,10 +56,6 @@ Usage: $0 [options]
 --gitops-ssh-key xxxx             private deploy key for the ai-factory repository
 --llama-api-key xxxx              api key of the llama-server backing the LLM gateway
 --github-token xxxx               GitHub personal access token for the MCP gateway and context graph
---gitlab-backup-passphrase-file xxxx
-                                  file holding the passphrase GitLab's off-site rails-secret copies are encrypted with
---minio-admin-credentials-file xxxx
-                                  yaml file (accessKey, secretKey) of a MinIO admin, to set up GitLab's off-site store
 EOF
 
 exit 1
@@ -159,16 +153,6 @@ while (($# > 0)); do
       GITHUB_TOKEN="$1"
       shift
       ;;
-    --gitlab-backup-passphrase-file)
-      shift
-      GITLAB_BACKUP_PASSPHRASE_FILE="$1"
-      shift
-      ;;
-    --minio-admin-credentials-file)
-      shift
-      MINIO_ADMIN_CREDENTIALS_FILE="$1"
-      shift
-      ;;
     -s)
       shift
       SIZING="$1"
@@ -197,23 +181,6 @@ done
 
 # Ensure valid sizing
 [[ -f "vagrantfiles/Vagrantfile_${SIZING}" ]] || SIZING="small"
-
-# Check the off-site store's files here, before anything is built. The gitops
-# role is the very last thing the playbook runs, so a typo in a path or a
-# missing companion flag would otherwise cost a full cluster build to discover.
-for offsite_file in "$GITLAB_BACKUP_PASSPHRASE_FILE" "$MINIO_ADMIN_CREDENTIALS_FILE"; do
-  if [[ -n "$offsite_file" && ! -r "$offsite_file" ]]; then
-    echo "cannot read $offsite_file"
-    deployhelp
-  fi
-done
-if [[ -n "$GITLAB_BACKUP_PASSPHRASE_FILE$MINIO_ADMIN_CREDENTIALS_FILE" ]]; then
-  if [[ -z "$GITOPS_REPO" || -z "$BACKUP_SERVER_URL" \
-        || -z "$GITLAB_BACKUP_PASSPHRASE_FILE" || -z "$MINIO_ADMIN_CREDENTIALS_FILE" ]]; then
-    echo "GitLab's off-site store needs --gitops-repo, --backup-server, --gitlab-backup-passphrase-file and --minio-admin-credentials-file together"
-    deployhelp
-  fi
-fi
 
 # Check if we are in arm system
 arch_system="$(uname -m)"
@@ -263,10 +230,6 @@ fi
 [[ -n "$GITOPS_SSH_KEY" ]] && GITOPS_PARAMS+=(-e "gitops_repo_ssh_key=$GITOPS_SSH_KEY")
 [[ -n "$LLAMA_API_KEY" ]] && GITOPS_PARAMS+=(-e "gitops_llama_api_key=$LLAMA_API_KEY")
 [[ -n "$GITHUB_TOKEN" ]] && GITOPS_PARAMS+=(-e "gitops_github_token=$GITHUB_TOKEN")
-# Only the path travels as an extra var; the passphrase itself never enters argv
-# or shell history. Same reason --gitops-ssh-key takes a path rather than a value.
-[[ -n "$GITLAB_BACKUP_PASSPHRASE_FILE" ]] && GITOPS_PARAMS+=(-e "gitops_gitlab_backup_passphrase_file=$GITLAB_BACKUP_PASSPHRASE_FILE")
-[[ -n "$MINIO_ADMIN_CREDENTIALS_FILE" ]] && GITOPS_PARAMS+=(-e "gitops_minio_admin_credentials_file=$MINIO_ADMIN_CREDENTIALS_FILE")
 
 # Define Ansible tag parameter
 [[ -n "$ANSIBLE_TAG" ]] && ANSIBLE_TAG_PARAM+=(-t "$ANSIBLE_TAG")

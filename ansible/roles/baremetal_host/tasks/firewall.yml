@@ -55,16 +55,14 @@
         comment: yakir ingress
       loop: ["80", "443"]
 
-    - name: Open the API and Git over SSH on the ingress address to the allowed networks
+    - name: Open the API on the ingress address to the allowed networks
       community.general.ufw:
         rule: allow
         proto: tcp
-        from_ip: "{{ item.0 }}"
+        from_ip: "{{ item }}"
         to_ip: "{{ baremetal_host_ingress_ip }}"
-        to_port: "{{ item.1 }}"
+        to_port: "6443"
         comment: yakir ingress
-      loop: >-
-        {{ baremetal_host_ingress_allow_cidrs.split(',') | map('trim') | select
-           | product(['6443', '2222']) | list }}
+      loop: "{{ baremetal_host_ingress_allow_cidrs.split(',') | map('trim') | select | list }}"
 
 ...

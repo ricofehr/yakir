@@ -26,12 +26,7 @@
     release_namespace: "{{ csi_rook_namespace }}"
     values:
       operatorNamespace: "{{ csi_rook_namespace }}"
-      # bucketOwner lets a claim hand its bucket to an existing object store
-      # user, so one key reaches several buckets (GitLab's consolidated object
-      # storage). Off by default: Rook documents that a claim naming an existing
-      # bucket re-links it, which is accepted because only the ai-factory
-      # AppProject creates claims.
-      obcAllowAdditionalConfigFields: "maxObjects,maxSize,bucketOwner"
+      obcAllowAdditionalConfigFields: "maxObjects,maxSize"
 
 - name: Ensure CSI CRD is available
   ansible.builtin.pause:
