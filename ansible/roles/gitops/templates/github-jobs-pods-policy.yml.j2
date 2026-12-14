@@ -1,0 +1,82 @@
+# A runner's token can create pods in its repository's job namespace, and so can
+# anything it creates there: a Job's pods are created by the Job controller, under
+# its own identity. So this matches every pod created in a job namespace, whoever
+# the requester is (a controller included), and holds it to the shape of the
+# runner hook's job pods.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: github-jobs-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  # Every namespace with the prefix, listed or not: dropping a repository from
+  # the list must not leave its namespace, and any RoleBinding still in it,
+  # unguarded.
+  matchConditions:
+    - name: in-a-github-job-namespace
+      expression: request.namespace.startsWith("{{ gitops_github_jobs_namespace_prefix }}")
+  variables:
+    - name: maxDeadline
+      expression: "{{ gitops_github_jobs_max_deadline_seconds | int }}"
+    - name: resourceNames
+      expression: '{{ gitops_github_jobs_resource_names | to_json }}'
+    - name: containers
+      expression: object.spec.containers + object.spec.?initContainers.orValue([])
+  validations:
+    - expression: object.spec.?hostUsers.orValue(true) == false
+      message: GitHub job pods must run in a user namespace (hostUsers false).
+    - expression: object.spec.?serviceAccountName.orValue("default") == "{{ gitops_github_jobs_service_account }}"
+      message: GitHub job pods must run as {{ gitops_github_jobs_service_account }}.
+    - expression: object.spec.?automountServiceAccountToken.orValue(true) == false
+      message: GitHub job pods must not mount a service account token (automountServiceAccountToken false).
+    # The API requires exactly one source per volume, so having an allowed one
+    # rules out every other.
+    - expression: >-
+        object.spec.?volumes.orValue([]).all(v,
+        {% for source in gitops_github_jobs_volume_sources %}has(v.{{ source }}){{ " || " if not loop.last else "" }}{% endfor %})
+        && object.spec.?volumes.orValue([]).all(v, !has(v.projected)
+        || v.projected.?sources.orValue([]).all(s,
+        {% for source in gitops_github_jobs_projected_sources %}has(s.{{ source }}){{ " || " if not loop.last else "" }}{% endfor %}))
+      message: >-
+        GitHub job pods may only use volumes of type {{ gitops_github_jobs_volume_sources | join(", ") }},
+        and projected sources of type {{ gitops_github_jobs_projected_sources | join(", ") }}.
+    # A device plugin resource needs no host path, so Pod Security does not see
+    # it. Resource maps hold quantities, which the type checker cannot model,
+    # hence dyn(); only their keys are read.
+    - expression: >-
+        variables.containers.all(c,
+        dyn(c).?resources.?requests.orValue({}).all(r, r in variables.resourceNames)
+        && dyn(c).?resources.?limits.orValue({}).all(r, r in variables.resourceNames))
+        && dyn(object).spec.?resources.?requests.orValue({}).all(r, r in variables.resourceNames)
+        && dyn(object).spec.?resources.?limits.orValue({}).all(r, r in variables.resourceNames)
+        && !has(object.spec.resourceClaims)
+      message: >-
+        GitHub job pods may only request {{ gitops_github_jobs_resource_names | join(", ") }},
+        and no resource claim.
+    # Pod Security baseline admits any Localhost profile on the node.
+    - expression: >-
+        object.spec.?securityContext.?seccompProfile.?type.orValue("") != "Localhost"
+        && variables.containers.all(c, c.?securityContext.?seccompProfile.?type.orValue("") != "Localhost")
+      message: GitHub job pods may not use a Localhost seccomp profile.
+    # The resolved priority, not the class name: the Priority admission plugin
+    # fills it in from the class before this runs.
+    - expression: object.spec.?priority.orValue(0) <= 0
+      message: GitHub job pods may not have a positive priority.
+    - expression: >-
+        object.spec.?activeDeadlineSeconds.orValue(0) > 0
+        && object.spec.?activeDeadlineSeconds.orValue(0) <= variables.maxDeadline
+      message: GitHub job pods must set activeDeadlineSeconds, at most {{ gitops_github_jobs_max_deadline_seconds | int }}.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: github-jobs-pods
+spec:
+  policyName: github-jobs-pods
+  validationActions: ["Deny"]

@@ -26,6 +26,33 @@ gitops_valkey_secret: "valkey-auth"
 gitops_gitlab_backup_secret: "gitlab-backup-offsite"
 gitops_cloud_portal_oidc_secret: "cloud-portal-oidc"
 gitops_cloud_realm_admin_secret: "cloud-realm-admin"
+# The name and keys (github_app_id, github_app_installation_id,
+# github_app_private_key) are the contract with charts/github-runners in the
+# ai-factory repository, whose scale sets name it as githubConfigSecret.
+gitops_github_runners_app_secret: "github-runners-app"
+
+# The GitHub runners' job namespaces, and the shape every pod created there must
+# have (templates/github-jobs-pods-policy.yml.j2): the runner hook's job pods.
+gitops_github_jobs_namespace_prefix: "ai-gh-jobs-"
+gitops_github_jobs_service_account: "github-runner-job"
+# Pod volume sources, and projected sources, a job pod may use: nothing backed
+# by the node's disk beyond emptyDir, no network volume, no service account token.
+gitops_github_jobs_volume_sources:
+  - emptyDir
+  - configMap
+  - secret
+  - downwardAPI
+  - projected
+gitops_github_jobs_projected_sources:
+  - configMap
+  - secret
+  - downwardAPI
+# Resource names a job pod may request: no device plugin resource (KubeVirt's
+# kvm, tun and vhost-net among them) and no hugepages.
+gitops_github_jobs_resource_names:
+  - cpu
+  - memory
+  - ephemeral-storage
 
 # MinIO's client, to set up GitLab's off-site store. MinIO's community releases
 # are archived and dl.min.io no longer serves them; this is the last release

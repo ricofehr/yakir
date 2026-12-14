@@ -1,0 +1,59 @@
+---
+
+- name: Set up the GitHub runners' namespaces, credential and job guards
+  when: gitops_github_runners_enabled | bool
+  block:
+    # Created here, not by Argo CD: the project admits them as destinations only,
+    # so nothing committed to the GitOps repository can lower their Pod Security level.
+    - name: Create the GitHub runners' namespaces at Pod Security baseline
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            labels:
+              kubernetes.io/metadata.name: "{{ item }}"
+              name: "{{ item }}"
+              pod-security.kubernetes.io/enforce: baseline
+            name: "{{ item }}"
+      loop: "{{ gitops_github_runners_namespaces }}"
+
+    # In the runner namespace only, where no workflow holds any right: the App
+    # can change the settings of every repository it is installed on.
+    - name: Store the GitHub App credential of the runners
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ gitops_github_runners_app_secret }}"
+            namespace: "{{ gitops_github_runners_namespace }}"
+          type: Opaque
+          stringData:
+            github_app_id: "{{ gitops_github_runners_app_id | string }}"
+            github_app_installation_id: "{{ gitops_github_runners_app_installation_id | string }}"
+            github_app_private_key: "{{ lookup('file', gitops_github_runners_app_key_file) }}"
+      no_log: true
+
+    - name: Hold GitHub job pods to the runner hook's shape
+      kubernetes.core.k8s:
+        state: present
+        template: github-jobs-pods-policy.yml.j2
+
+    - name: Refuse service account token Secrets in the GitHub job namespaces
+      kubernetes.core.k8s:
+        state: present
+        template: github-jobs-secrets-policy.yml.j2
+
+    # Applied rather than merged, so a key dropped from the dicts in group_vars
+    # is dropped from the live objects too.
+    - name: Bound what a GitHub job namespace may consume
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        template: github-jobs-bounds.yml.j2
+      loop: "{{ gitops_github_runners_job_namespaces }}"
+
+...
