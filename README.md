@@ -968,8 +968,8 @@ delete it by hand, once. First replay `haproxy`, `ingress` and `gitops`
 (`--ansible-tags haproxy,ingress,gitops`) with the two flags removed from any wrapper (the
 scripts refuse `--gitlab-backup-passphrase-file` and `--minio-admin-credentials-file` now):
 HAProxy and Traefik drop port 2222, the root project drops the three namespaces from its
-destinations, and the Localhost AppArmor policy is replaced without its build-namespace
-exception. Then:
+destinations, and the Localhost AppArmor policy's match conditions are reset, without its
+build-namespace exception. Then:
 
 ```bash
 kubectl delete namespace ai-gitlab ai-runners ai-build

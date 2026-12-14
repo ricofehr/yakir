@@ -577,13 +577,26 @@
     state: present
     template: app-project.yml.j2
 
-# Replaced, not patched: a patch merges matchConditions by name and would keep
-# a condition this template no longer renders, such as an old exemption.
 - name: Refuse Localhost AppArmor profiles outside kube-system
   kubernetes.core.k8s:
     state: present
-    force: true
     template: apparmor-localhost-policy.yml.j2
+
+# The apply above merges matchConditions by name, so it keeps a condition this
+# template no longer renders, such as an old exemption: the list is set whole.
+- name: Hold the Localhost AppArmor policy to the conditions it renders
+  kubernetes.core.k8s_json_patch:
+    api_version: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    name: localhost-apparmor-profiles
+    patch:
+      - op: replace
+        path: /spec/matchConditions
+        value: >-
+          {{ (lookup('ansible.builtin.template', 'apparmor-localhost-policy.yml.j2')
+              | from_yaml_all | first).spec.matchConditions }}
+  # A check run creates nothing above, so there may be no policy to patch.
+  when: not ansible_check_mode
 
 - name: Bound the NextSRE k8s-write service account scope
   kubernetes.core.k8s:
