@@ -64,3 +64,4 @@
 - Raise the kubelet's pod limit to 250 on bare metal (k8s_max_pods, also applied to a running node and kubeadm's kubelet-config), and roll the Loki gateway out without a surge, which a single node could never schedule
   On a running VM cluster the first replay writes the same 110 explicitly and restarts each kubelet once.
 - Hand Cilium the MTU of the default-route interface (cni_cilium_mtu) instead of its detection, which on a node whose uplink is a bridge fell back to the loopback and gave pods an MTU of 65520 (transfers from some hosts stalled). The first replay restarts the agents once, and running pods keep the old MTU until recreated
+- Raise fs.inotify.max_user_instances to 8192 on every node (k8s_inotify_max_user_instances, persisted in sysctl.d): root's containers share one budget and the kernel default, 128, made KubeVirt's virt-handler crash-loop on the bare-metal node
