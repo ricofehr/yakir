@@ -494,7 +494,10 @@ them afterwards needs a rebuild.
   The off-site bucket keeps its object lock.
 - **No high availability**: upgrades and host reboots take the whole cluster down.
 - **One node carries every pod**: the kubelet's limit is raised to 250 (`k8s_max_pods`; its
-  default is 110), and charts whose pods may not share a node roll out without a surge.
+  default is 110), and charts whose pods may not share a node roll out without a surge. The
+  inotify instances a user may hold go from the kernel's 128 to 8192
+  (`k8s_inotify_max_user_instances`, in `/etc/sysctl.d/60-yakir-inotify.conf`, tag `inotify`):
+  every container running as root shares one budget.
 - **No rootless BuildKit on Ubuntu 26.04**: the user namespace rootlesskit creates is refused
   (`kernel.apparmor_restrict_unprivileged_userns`). ai-factory runs its daemons as root of a pod
   user namespace (`hostUsers: false`) instead, which the `buildkitd` profile still covers.

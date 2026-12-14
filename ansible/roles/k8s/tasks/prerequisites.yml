@@ -37,4 +37,17 @@
     - net.bridge.bridge-nf-call-ip6tables
     - net.bridge.bridge-nf-call-iptables
 
+# Every container whose processes run as root shares one inotify instance
+# budget: the kernel default, 128, is spent by a single busy node, and the next
+# watcher (kubevirt's virt-handler, a config reloader) crash-loops on EMFILE.
+- name: Raise the per-user inotify instance limit
+  become: true
+  ansible.posix.sysctl:
+    name: fs.inotify.max_user_instances
+    value: "{{ k8s_inotify_max_user_instances }}"
+    sysctl_file: /etc/sysctl.d/60-yakir-inotify.conf
+    state: present
+  # Its own tag too, so a live cluster can take it without replaying the control plane.
+  tags: ["inotify"]
+
 ...

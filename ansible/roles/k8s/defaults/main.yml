@@ -36,4 +36,7 @@ k8s_nodeport_addresses: []
 
 k8s_metric_repo: https://github.com/kubernetes-sigs/metrics-server
 
+# Inotify instances per user on every node (kernel default 128).
+k8s_inotify_max_user_instances: 8192
+
 ...
