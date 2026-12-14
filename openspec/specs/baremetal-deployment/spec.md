@@ -76,7 +76,7 @@ to it. A re-run SHALL change nothing.
 
 ### Requirement: The ingress address carries the API and the ingress ports
 The Kubernetes API endpoint SHALL be the ingress address on the API port, and HAProxy SHALL
-listen on ports 80, 443 and 2222 of the ingress address only. No virtual-IP failover is
+listen on ports 80 and 443 of the ingress address only. No virtual-IP failover is
 deployed.
 
 #### Scenario: Web server on the host address
@@ -97,7 +97,7 @@ SHALL keep floating the control-plane address.
 
 #### Scenario: libvirt deployment
 - **WHEN** `deploy-to-libvirt` runs
-- **THEN** HAProxy binds `*:80`, `*:443`, `*:2222` and keepalived is deployed on the managers
+- **THEN** HAProxy binds `*:80` and `*:443`, and keepalived is deployed on the managers
 
 ### Requirement: Local-path is the default storage
 On bare metal the default StorageClass SHALL be `local-path`, storing volumes under the
@@ -151,34 +151,6 @@ gates as their VM counterparts.
 #### Scenario: Smaller set
 - **WHEN** `--sizing small` is given
 - **THEN** monitoring, logcollect and tracing are skipped
-
-### Requirement: The host firewall admits cluster traffic
-When ufw is active, the deployment SHALL allow traffic from the pod network to the host's
-cluster ports (a configurable list) and out through the host, refuse pod source addresses
-arriving from the network, open ports 80 and 443 on the ingress address to anywhere, and
-the API and Git-SSH ports on the ingress address to the configured source networks only,
-with no other path to those services through NodePorts. Rules already in place SHALL be
-kept.
-
-#### Scenario: Pods reach the API
-- **WHEN** ufw denies incoming traffic by default
-- **THEN** CoreDNS and the other pods reach the API server through the service address
-
-#### Scenario: kubectl from an allowed network
-- **WHEN** a client in an `--ingress-allow-cidrs` network connects to the ingress address port 6443
-- **THEN** the connection is accepted, and refused from any other network
-
-#### Scenario: Git over SSH through a NodePort
-- **WHEN** a client outside the allowed networks connects to the ingress NodePort of Git over SSH on any host address
-- **THEN** nothing answers: the NodePorts listen on the loopback only
-
-#### Scenario: Host service closed to pods
-- **WHEN** a pod connects to a host port outside the configured list
-- **THEN** ufw refuses it
-
-#### Scenario: ufw inactive
-- **WHEN** ufw is not active on the host
-- **THEN** no firewall rule is added
 
 ### Requirement: Pod addresses stay inside the opened range
 On bare metal every CNI plugin SHALL give pods addresses from the cluster's pod CIDR
@@ -241,36 +213,6 @@ before allocatable memory is exhausted. Host processes are not limited by the re
 #### Scenario: Memory pressure
 - **WHEN** pod memory use approaches the node's allocatable memory
 - **THEN** the kubelet evicts pods before the host's reserved memory is consumed
-
-### Requirement: GitLab's object storage lives on the external S3 store
-On bare metal, when a GitOps repository and an S3 server with admin credentials are given,
-the deployment SHALL create GitLab's buckets on that server under a configurable name
-prefix, create a user allowed only on those buckets, and store its credentials and the
-endpoint in GitLab's namespace. Re-runs SHALL keep the stored credentials.
-
-#### Scenario: First deployment
-- **WHEN** the deployment runs with `--gitops-repo`, `--backup-server` and `--minio-admin-credentials-file`
-- **THEN** every GitLab bucket exists with the prefix, and the credentials Secret in GitLab's namespace reaches them
-
-#### Scenario: Bucket names on a shared store
-- **WHEN** the S3 server already holds the off-site backup bucket
-- **THEN** no GitLab data bucket takes its name, and the off-site bucket and its lock are untouched
-
-#### Scenario: Scoped user
-- **WHEN** the stored credentials are used against a bucket outside the prefix list
-- **THEN** the S3 server denies access
-
-#### Scenario: Re-run
-- **WHEN** the deployment runs again
-- **THEN** the Secret keeps the same keys and the buckets keep their objects
-
-### Requirement: GitOps on bare metal needs the S3 store
-`deploy-to-baremetal` SHALL refuse `--gitops-repo` without `--backup-server` and
-`--minio-admin-credentials-file`, before the playbook runs.
-
-#### Scenario: Missing S3 server
-- **WHEN** `--gitops-repo` is given without `--backup-server`
-- **THEN** the script says GitLab's object storage needs both flags and exits
 
 ### Requirement: Package sources are added without apt-key
 
@@ -404,3 +346,30 @@ containers running as root do not exhaust the kernel default of 128 together.
 #### Scenario: Replay
 - **WHEN** it runs again with the limit in place
 - **THEN** the task reports no change
+
+### Requirement: The host firewall admits cluster traffic, the API only from allowed networks
+When ufw is active, the deployment SHALL allow traffic from the pod network to the host's
+cluster ports (a configurable list) and out through the host, refuse pod source addresses
+arriving from the network, open ports 80 and 443 on the ingress address to anywhere, and
+the API port on the ingress address to the configured source networks only, with no other
+path to the ingress through NodePorts. Rules already in place SHALL be kept.
+
+#### Scenario: Pods reach the API
+- **WHEN** ufw denies incoming traffic by default
+- **THEN** CoreDNS and the other pods reach the API server through the service address
+
+#### Scenario: kubectl from an allowed network
+- **WHEN** a client in an `--ingress-allow-cidrs` network connects to the ingress address port 6443
+- **THEN** the connection is accepted, and refused from any other network
+
+#### Scenario: Ingress NodePorts
+- **WHEN** a client connects to the HTTP or HTTPS ingress NodePort on any host address
+- **THEN** nothing answers: the NodePorts listen on the loopback only
+
+#### Scenario: Host service closed to pods
+- **WHEN** a pod connects to a host port outside the configured list
+- **THEN** ufw refuses it
+
+#### Scenario: ufw inactive
+- **WHEN** ufw is not active on the host
+- **THEN** no firewall rule is added
