@@ -63,3 +63,4 @@
 - Give containers a yakir AppArmor profile (cri-o's default plus rules for its stacked label): on Ubuntu 26.04 the runtime stacks the profile on "unconfined", and cri-o's crio-default then denied signals between a container's own processes (PostgreSQL 18 hung at initdb)
 - Raise the kubelet's pod limit to 250 on bare metal (k8s_max_pods, also applied to a running node and kubeadm's kubelet-config), and roll the Loki gateway out without a surge, which a single node could never schedule
   On a running VM cluster the first replay writes the same 110 explicitly and restarts each kubelet once.
+- Hand Cilium the MTU of the default-route interface (cni_cilium_mtu) instead of its detection, which on a node whose uplink is a bridge fell back to the loopback and gave pods an MTU of 65520 (transfers from some hosts stalled). The first replay restarts the agents once, and running pods keep the old MTU until recreated

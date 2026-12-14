@@ -48,10 +48,10 @@
       really go back, remove Multus and Kube-OVN first (see the README).
   when: cni_cilium_exclusive | bool
 
-# What the running agents were started with, recorded by this role on their pod
-# template (see below). Absent on a first install and on a cluster that never
-# shared the directory, where the chart default, exclusive, is in force.
-- name: Read how the running Cilium agents own the CNI directory
+# What the running agents were started with, CNI directory ownership and MTU,
+# recorded by this role on their pod template (see below). Absent on a first
+# install and on a cluster that never set them, where the chart defaults are in force.
+- name: Read the settings the running Cilium agents were started with
   kubernetes.core.k8s_info:
     api_version: apps/v1
     kind: DaemonSet
@@ -123,6 +123,18 @@
       '{{ cni_cilium_operator_replicas }}'.
     quiet: true
 
+- name: Refuse a Cilium MTU that is not an integer between 1280 and 65535
+  ansible.builtin.assert:
+    that:
+      - cni_cilium_mtu | string is match('[0-9]{4,5}\Z')
+      - cni_cilium_mtu | int >= 1280
+      - cni_cilium_mtu | int <= 65535
+    fail_msg: >-
+      cni_cilium_mtu must be the MTU of the network under the pods, an integer
+      between 1280 and 65535, not '{{ cni_cilium_mtu }}'. It defaults to the MTU of
+      the default-route interface: set it when that cannot be read.
+    quiet: true
+
 - name: Deploy Cilium
   kubernetes.core.helm:
     name: cilium
@@ -143,20 +155,31 @@
         value_type: raw
       - value: operator.replicas={{ cni_cilium_operator_replicas | int }}
         value_type: raw
+      - value: MTU={{ cni_cilium_mtu | int }}
+        value_type: raw
 
-# The agent reads the setting at start, and the chart does not roll the agents
-# on a ConfigMap change. The value they run with is recorded on their pod
-# template, and it is that record, not the ConfigMap, the wanted value is
+# The agents read these settings at start, and the chart does not roll them on
+# a ConfigMap change. The values they run with are recorded on their pod
+# template, and it is that record, not the ConfigMap, the wanted values are
 # compared to: a run cut short after the upgrade above restarts them on the
-# next one. Changing the annotation is itself what rolls the agents, node by
-# node; running pods keep their network through it.
-- name: Apply a changed CNI directory ownership to the running Cilium agents
+# next one. Changing the annotations is itself what rolls the agents, node by
+# node; running pods keep their network through it. Agents with no record run
+# with the chart defaults: an exclusive CNI directory and a detected MTU.
+- name: Apply a changed CNI directory ownership or MTU to the running Cilium agents
+  vars:
+    cni_cilium_agent_settings: >-
+      {{ {cni_cilium_exclusive_annotation: cni_cilium_exclusive | bool | string | lower,
+          cni_cilium_mtu_annotation: cni_cilium_mtu | int | string} }}
+    cni_cilium_agent_annotations: >-
+      {{ {cni_cilium_exclusive_annotation: 'true', cni_cilium_mtu_annotation: ''}
+         | combine((cni_cilium_agents_before.resources | first | default({})).spec.template.metadata.annotations
+                   | default({}, true)) }}
   when: >-
-    ((cni_cilium_agents_before.resources | first | default({})).spec.template.metadata.annotations
-     | default({}))[cni_cilium_exclusive_annotation] | default('true')
-    != (cni_cilium_exclusive | bool | string | lower)
+    cni_cilium_agent_settings
+    != cni_cilium_agent_annotations | dict2items
+       | selectattr('key', 'in', cni_cilium_agent_settings) | items2dict
   block:
-    - name: Restart the Cilium agents so every node applies the new CNI directory ownership
+    - name: Restart the Cilium agents so every node applies the new settings
       kubernetes.core.k8s:
         state: patched
         api_version: apps/v1
@@ -167,7 +190,7 @@
           spec:
             template:
               metadata:
-                annotations: "{{ {cni_cilium_exclusive_annotation: cni_cilium_exclusive | bool | string | lower} }}"
+                annotations: "{{ cni_cilium_agent_settings }}"
 
     - name: Wait for the restarted Cilium agent on every node
       ansible.builtin.command: >-

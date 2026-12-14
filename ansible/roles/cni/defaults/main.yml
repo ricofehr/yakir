@@ -14,6 +14,12 @@ cni_cilium_namespace: kube-cilium
 cni_cilium_exclusive: true
 # Where this role records, on the agents' pod template, the ownership they run with.
 cni_cilium_exclusive_annotation: "yakir.io/cni-exclusive"
+# The MTU of the network under the pods. Cilium subtracts its tunnel overhead
+# itself. Left to Cilium, a node whose uplink is a bridge has no detected device
+# and its pods take the loopback MTU (65520), far above what the path carries.
+cni_cilium_mtu: "{{ ansible_facts['default_ipv4']['mtu'] | default('') }}"
+# Where this role records, on the agents' pod template, the MTU they run with.
+cni_cilium_mtu_annotation: "yakir.io/cilium-mtu"
 # The Multus daemon an exclusive Cilium must not find on the cluster.
 cni_multus_namespace: "kube-system"
 cni_multus_daemonset: "kube-multus-ds"
