@@ -12,11 +12,3 @@ The `rook-ceph-bucket` StorageClass SHALL name the object store yakir creates (`
 #### Scenario: A bucket claim
 - **WHEN** an ObjectBucketClaim names `rook-ceph-bucket`
 - **THEN** a bucket is created on `my-store` and the claim binds
-
-### Requirement: The factory can own its buckets
-The object store SHALL allow CephObjectStoreUsers in `ai-gitlab`, and the operator SHALL
-accept the `bucketOwner` claim field alongside `maxObjects` and `maxSize`.
-
-#### Scenario: GitLab's storage
-- **WHEN** ai-factory creates `CephObjectStoreUser/gitlab` in `ai-gitlab` and claims with `bucketOwner: gitlab`
-- **THEN** Rook creates the user with its key secret in `ai-gitlab`, and the buckets are owned by it

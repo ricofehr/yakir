@@ -6,33 +6,12 @@ credentials it seeds there, the envelope Argo CD may apply into, and how soon a 
 
 ## Requirements
 
-### Requirement: GitLab's namespace and credentials are bootstrapped
-The gitops role SHALL create the `ai-gitlab` namespace and seed `valkey-auth` (generated
-once, then reused) and `gitlab-backup-offsite` (MinIO endpoint, GitLab user's keys,
-crypt passphrase from `--gitlab-backup-passphrase-file`). The latter is written only when
-the backup server, the MinIO admin credentials file and the passphrase file are all given.
-
-#### Scenario: First deploy
-- **WHEN** the gitops role runs on a fresh cluster with the backup server, the MinIO admin credentials file and the passphrase file
-- **THEN** `ai-gitlab` exists with Pod Security `baseline`, and holds `valkey-auth` (key `default`) and `gitlab-backup-offsite` (keys `endpoint`, `access-key`, `secret-key`, `crypt-passphrase`)
-
-#### Scenario: Replay
-- **WHEN** the gitops role runs again
-- **THEN** `valkey-auth` keeps its value
-
-#### Scenario: No passphrase file
-- **WHEN** the role runs without the passphrase or admin credentials file
-- **THEN** `gitlab-backup-offsite` is not written and the run says so, rather than storing an empty passphrase
-
-#### Scenario: Only some of the off-site flags
-- **WHEN** `deploy-to-libvirt` is given the passphrase or admin credentials file without the others, or without `--backup-server`
-- **THEN** it stops before terraform, naming the flags that go together
-
 ### Requirement: The AppProject admits only what the factory deploys
-The ai-factory AppProject SHALL list `ai-gitlab` among its destinations, and SHALL NOT list
-`kube-system`, the cert-manager namespace or `arc-system`. Its cluster-resource whitelist
-SHALL admit `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding`, and SHALL
-NOT admit `ClusterIssuer` or `APIService`.
+The ai-factory AppProject SHALL list neither `ai-gitlab`, `ai-runners` nor `ai-build` among
+its destinations, SHALL NOT list `kube-system` or the cert-manager namespace, and SHALL list
+`arc-system` only when the GitHub runners are enabled. Its cluster-resource whitelist SHALL admit
+`ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding`, and SHALL NOT admit
+`ClusterIssuer` or `APIService`.
 
 #### Scenario: Rendering the project
 - **WHEN** `app-project.yml.j2` is rendered with the role's defaults
@@ -53,98 +32,6 @@ Argo CD SHALL poll the factory repository every 60 seconds.
 #### Scenario: A merge on main
 - **WHEN** a commit lands on the tracked branch
 - **THEN** the affected applications reconcile against it within about a minute, without a manual refresh
-
-### Requirement: The factory's apps have their own narrow project
-The gitops role SHALL create a `factory-apps` AppProject whose only source is the in-cluster
-URL of `factory/deployments`, whose destinations are `prod-*` and `review-*`, whose only
-cluster-scoped objects are Namespaces named `prod-*` or `review-*`, and whose namespaced kinds
-are a whitelist of what the app chart renders.
-
-#### Scenario: Rendering the project
-- **WHEN** `apps-project.yml.j2` is rendered with the role's defaults
-- **THEN** the source, destinations, whitelist and blacklist match the requirement, and the API server accepts it in a strict server-side dry run with the whitelist's `name` fields kept
-
-#### Scenario: A commit renders another namespace
-- **WHEN** a deployments commit renders `Namespace ai-runners`
-- **THEN** Argo CD refuses it as outside the project's cluster-resource whitelist
-
-### Requirement: Factory app namespaces enforce Pod Security baseline
-The gitops role SHALL install an admission policy that refuses to create or update a
-`prod-*` or `review-*` namespace unless its `pod-security.kubernetes.io/enforce` label is
-`baseline` or `restricted`, its `enforce-version` label absent or `latest`, and its
-`factory.nextdeploy.io/app-namespace` label `true`.
-
-#### Scenario: A commit asks for a privileged namespace
-- **WHEN** anyone, Argo CD included, creates `prod-x` labelled `pod-security.kubernetes.io/enforce: privileged`
-- **THEN** the API server refuses it
-
-#### Scenario: A delivery namespace
-- **WHEN** Argo CD creates `prod-hello` or `review-hello-3` labelled `baseline`
-- **THEN** it is admitted
-
-### Requirement: The factory has a build namespace
-The gitops role SHALL create `ai-build` at Pod Security `privileged`, and SHALL list it
-among the ai-factory project's destinations. It SHALL be the only namespace the role creates
-for the factory above `baseline`.
-
-#### Scenario: Rendering the root project
-- **WHEN** `app-project.yml.j2` is rendered with the role's defaults
-- **THEN** `ai-build` is a destination
-
-### Requirement: Rootless BuildKit may create user namespaces
-The crio role SHALL install and load an AppArmor profile `buildkitd` on every node, which
-grants user namespaces and nothing else, under its own `apparmor` tag. The kernel's
-restriction on unprivileged user namespaces SHALL stay enabled.
-
-#### Scenario: Live cluster
-- **WHEN** the playbook runs with `--ansible-tags apparmor` on a running cluster
-- **THEN** every node has `buildkitd` loaded, and `kernel.apparmor_restrict_unprivileged_userns` is still 1
-
-#### Scenario: Replay
-- **WHEN** it runs again
-- **THEN** nothing changes
-
-### Requirement: Factory app hostnames are fixed per namespace
-The gitops role SHALL install an admission policy that refuses, in `prod-<app>`, any Ingress
-or Certificate naming another host than `<app>.apps.<domain>`, and in `review-<app>-<mr>`
-any other than `<app>-mr-<mr>.review.<domain>`, any Ingress with a default backend, and any
-Certificate that is a CA or names an issuer other than the ACME ClusterIssuers.
-
-#### Scenario: An app claims a platform host
-- **WHEN** an Ingress in `prod-hello` names `gitlab.<domain>`
-- **THEN** the API server refuses it
-
-#### Scenario: The computed host
-- **WHEN** an Ingress in `review-hello-3` names `hello-mr-3.review.<domain>`
-- **THEN** it is admitted
-
-### Requirement: Only the build namespace may use Localhost AppArmor profiles
-The gitops role SHALL install an admission policy that refuses any pod outside the build
-namespace and `kube-system` selecting a Localhost AppArmor profile (`buildkitd` or any other),
-by field or by annotation, in any of its containers.
-
-#### Scenario: A pod elsewhere asks for it
-- **WHEN** a pod in `prod-hello` sets `appArmorProfile: {type: Localhost, localhostProfile: buildkitd}`
-- **THEN** the API server refuses it
-
-### Requirement: Factory app namespaces are bounded
-The gitops role SHALL install admission policies that refuse, in `prod-*` and `review-*`: a
-ResourceQuota granting more than `gitops_apps_quota_max`, any other resource, or scoped; a
-pod with a positive priority; a Service other than ClusterIP or with external IPs; any
-Traefik or Gateway API object; and any new pod while the namespace has no labelled,
-unscoped quota bounding CPU, memory and pods.
-
-#### Scenario: An app raises its quota
-- **WHEN** a ResourceQuota in `prod-hello` sets `requests.cpu: "16"`
-- **THEN** the API server refuses it
-
-#### Scenario: The quota is dropped
-- **WHEN** an app namespace has no `factory.nextdeploy.io/app-quota` ResourceQuota
-- **THEN** no new pod is admitted there
-
-#### Scenario: A Service asks for external IPs
-- **WHEN** a Service in `prod-hello` sets `externalIPs`
-- **THEN** the API server refuses it
 
 ### Requirement: The API proxy is not on the network
 The k8s role SHALL run `kubectl proxy` on the managers bound to the loopback only, and SHALL
@@ -350,3 +237,15 @@ requested, 40Gi of ephemeral-storage limits, 32 Secrets and 0 PersistentVolumeCl
 #### Scenario: A claim
 - **WHEN** a PersistentVolumeClaim is created in a job namespace with `--dry-run=server`
 - **THEN** it is refused by the ResourceQuota
+
+### Requirement: No pod outside kube-system may use a Localhost AppArmor profile
+The gitops role SHALL install an admission policy that refuses any pod outside `kube-system`
+selecting a Localhost AppArmor profile, by field or by annotation, in any of its containers.
+
+#### Scenario: A pod asks for a Localhost profile
+- **WHEN** a pod in `ai-llm` sets `appArmorProfile: {type: Localhost, localhostProfile: rootlesskit}`
+- **THEN** the API server refuses it
+
+#### Scenario: The runtime default
+- **WHEN** a pod sets `appArmorProfile: {type: RuntimeDefault}`
+- **THEN** it is admitted
