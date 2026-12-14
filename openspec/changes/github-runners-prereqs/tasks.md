@@ -104,14 +104,14 @@ cluster, after the merge. Its boxes stay unticked until then, on purpose.
   - `openspec validate github-runners-prereqs --strict`.
 
   All must pass. Then scan the diff and this change folder for site data (lab addresses, host names, home paths, App IDs, key prefixes). There must be no hit.
-- [ ] 7.2 After the merge, on the live cluster (owner): add the four flags to the wrapper (`--github-runners-repos` listing the ten repositories of the GitOps repository's change) and run `--ansible-tags gitops`. Verify:
+- [x] 7.2 After the merge, on the live cluster (owner): add the four flags to the wrapper (`--github-runners-repos` listing the ten repositories of the GitOps repository's change) and run `--ansible-tags gitops`. Verify:
   - the 12 namespaces exist with `enforce=baseline`;
   - the AppProject lists them as destinations and whitelists none as a Namespace;
   - `github-runners-app` is in `ai-gh-runners` with the three keys, and in no other namespace;
   - wait a few seconds after the policies are created before the dry runs below: the API server loads a new policy asynchronously, and a dry run sent right away is admitted;
   - `kubectl get validatingadmissionpolicy github-jobs-pods github-jobs-secrets -o jsonpath='{.items[*].status.typeChecking}'` reports no warning;
   - a second replay reports no change on the tasks of this change.
-- [ ] 7.3 After the merge (owner): run server-side dry runs as the admin user in one job namespace, one per scenario of "Job pods are held to the runner hook's shape":
+- [x] 7.3 After the merge (owner): run server-side dry runs as the admin user in one job namespace, one per scenario of "Job pods are held to the runner hook's shape":
   - admitted, as `github-runner-job` (create it temporarily if the GitOps repository has not synced yet, then delete it);
   - refused, without `hostUsers: false`;
   - refused, as `default`;
@@ -122,18 +122,18 @@ cluster, after the merge. Its boxes stay unticked until then, on purpose.
   - refused, with a `Localhost` seccomp profile on the pod, and on a container.
 
   The same refused pod in `ai-gh-runners` is not refused by this policy.
-- [ ] 7.4 After the merge (owner), check the priority rules:
+- [x] 7.4 After the merge (owner), check the priority rules:
   - `system-cluster-critical` and `system-node-critical` are refused in a job namespace;
   - a temporary PriorityClass of value 1000 is refused there with the policy's priority message;
   - delete the class afterwards.
-- [ ] 7.5 After the merge (owner), check the Job path: create a real Job whose template runs as `default`. Its `FailedCreate` event must carry the service-account message. Delete the Job.
-- [ ] 7.6 After the merge (owner), check the Secret policy and the bounds:
+- [x] 7.5 After the merge (owner), check the Job path: create a real Job whose template runs as `default`. Its `FailedCreate` event must carry the service-account message. Delete the Job.
+- [x] 7.6 After the merge (owner), check the Secret policy and the bounds:
   - dry runs of a `kubernetes.io/service-account-token` Secret (refused) and an Opaque Secret (admitted);
   - a compliant pod with no resources comes back from `--dry-run=server -o yaml` with the LimitRange defaults;
   - a container asking for 3 CPU is refused;
   - a PersistentVolumeClaim is refused;
   - with 32 Secrets in the namespace, another Opaque Secret is refused by the quota.
-- [ ] 7.7 After the merge (owner), check the resource rule: a pod requesting `devices.kubevirt.io/kvm: 1`, and one requesting hugepages, are refused with the policy's resource message.
+- [x] 7.7 After the merge (owner), check the resource rule: a pod requesting `devices.kubevirt.io/kvm: 1`, and one requesting hugepages, are refused with the policy's resource message.
 
 ## Verification notes (development)
 
@@ -157,6 +157,29 @@ cluster, after the merge. Its boxes stay unticked until then, on purpose.
   - on the local server, after the policies had loaded, every refused scenario above, plus `Localhost` seccomp on the pod and on a container, is refused both in a listed job namespace and in an `ai-gh-jobs-` namespace that is not in the list; the compliant pods are admitted; nothing is refused in `ai-gh-runners` (a first run sent right after creating the policies was admitted until they loaded).
 - The Job path (7.5) needs the Job controller and stays a live check.
 - `terraform` is not installed on the development host: `tofu fmt -check -recursive tf` passed instead, and no file under `tf/` changed.
+
+## Live results (2026-12-14, bare-metal cluster)
+
+- `--ansible-tags gitops` with the four flags: `failed=0`. Replay: the tasks of this change all `ok`; the only changes are the MinIO client tasks, which change on every run.
+- 7.2:
+  - the 12 namespaces at `baseline`, all 12 among the project's destinations, none whitelisted as a Namespace;
+  - `github-runners-app` only in `ai-gh-runners`, Opaque, the three keys;
+  - both policies at `observedGeneration` 1 with an empty `typeChecking` (no warning);
+  - a LimitRange and a ResourceQuota in each of the ten job namespaces;
+  - Argo CD apps unchanged (all Synced/Healthy).
+  - The stored key is the key file without its trailing newline (Ansible's `file` lookup strips it); it parses as a private key.
+- 7.3, 7.4, 7.7: every scenario gives the expected result in a job namespace, unless stated otherwise:
+  - admitted: the compliant pod (with a temporary `github-runner-job`, since deleted), explicit resources, projected configMap + downwardAPI, pod-level cpu/memory, RuntimeDefault seccomp;
+  - refused by `github-jobs-pods`, each with its own message: no `hostUsers: false`; the `default` account; token automounted; Localhost seccomp on the pod and on a container; no deadline; a deadline of 21601; a temporary class of value 1000 (since deleted); `system-cluster-critical`; `system-node-critical`; `devices.kubevirt.io/kvm`; a device in an init container; hugepages in a container and at pod level; a resource claim; `nfs`, `iscsi`, `csi`, `persistentVolumeClaim`, `ephemeral`, projected `serviceAccountToken` and `clusterTrustBundle` volumes;
+  - refused by Pod Security baseline first: `hostPath`;
+  - in `ai-gh-runners`, a pod running as `default` is admitted: the policy stays out of it.
+- 7.5: a real Job running as `default` got `FailedCreate` with the service-account message, and no pod; the Job was deleted.
+- 7.6:
+  - a token Secret is refused, an Opaque one admitted;
+  - a container without resources gets the LimitRange defaults;
+  - a container requesting 3 CPU is refused: over the CPU limit of 2 it gets by default from the LimitRange maximum;
+  - a PVC is refused by the quota;
+  - after 32 Secrets, the 33rd is refused by the quota; the 32 test Secrets were deleted.
 
 ## Workflow follow-up
 
