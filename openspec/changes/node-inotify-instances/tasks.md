@@ -11,4 +11,8 @@
 ## 3. Verify
 
 - [x] 3.1 `cd ansible && ansible-lint` clean; `openspec validate node-inotify-instances --strict`
-- [ ] 3.2 After merge, `--ansible-tags inotify` on the bare-metal node: the sysctl.d file exists, the live value is 8192, a replay reports no change for the task
+- [x] 3.2 After merge, `--ansible-tags inotify` on the bare-metal node: the sysctl.d file exists, the live value is 8192, a replay reports no change for the task
+
+## Live notes
+
+- 3.2 (bare-metal node): the run wrote `/etc/sysctl.d/60-yakir-inotify.conf`, the live value reads 8192, and the replay reported no change.
