@@ -1,3 +1,7 @@
+## Purpose
+
+Keep the pod network's MTU in line with the node's uplink, so that Cilium never falls back to the loopback MTU and pods advertise a TCP MSS the path can carry.
+
 ## ADDED Requirements
 
 ### Requirement: Cilium's MTU follows the node's uplink
