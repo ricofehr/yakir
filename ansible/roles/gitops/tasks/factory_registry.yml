@@ -1,0 +1,86 @@
+---
+# The factory's registry: resolved for pods (the BuildKit daemon pushes to it by
+# name, over TLS, so its address cannot stand in for the name), and named for
+# ai-factory's delivery ApplicationSet, which passes it to every app's chart.
+# Neither repository writes the name: it is the lab's, given to this role.
+
+- name: Validate the factory registry's name and address
+  ansible.builtin.assert:
+    that:
+      - gitops_factory_registry is match('^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$')
+      - gitops_factory_registry_ip is match('^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$')
+    fail_msg: >-
+      --factory-registry must be a host name and --factory-registry-ip an IPv4
+      address, not {{ gitops_factory_registry }} / {{ gitops_factory_registry_ip }}
+
+- name: Read CoreDNS's configuration
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: kube-system
+    name: coredns
+  register: gitops_coredns
+
+# One block of this role's, between markers, in the default server block; the
+# reload plugin applies a change within a minute, no restart. Rewritten whole on
+# every run, so an address change replaces the old one. CoreDNS allows one hosts
+# plugin per server block, so another one there is refused rather than doubled.
+- name: Put the factory registry into CoreDNS's hosts
+  vars:
+    corefile: "{{ gitops_coredns.resources[0].data.Corefile }}"
+    marked: "(?s)\\n    # BEGIN yakir factory registry\\n.*?    # END yakir factory registry"
+    without: "{{ corefile | regex_replace(marked, '') }}"
+    registry_hosts: |2-
+
+          # BEGIN yakir factory registry
+          hosts {
+              {{ gitops_factory_registry_ip }} {{ gitops_factory_registry }}
+              fallthrough
+          }
+          # END yakir factory registry
+  block:
+    - name: Refuse a CoreDNS configuration that already has its own hosts block
+      ansible.builtin.assert:
+        that:
+          - without is not search('\n    hosts ')
+          - without is search('^\.:53 \{', multiline=True)
+        fail_msg: >-
+          CoreDNS's default server block already has a hosts plugin, or no
+          ".:53 {" line: add the factory registry to it by hand.
+
+    - name: Write the block into the default server block
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: coredns
+            namespace: kube-system
+          data:
+            Corefile: "{{ without | regex_replace('^(\\.:53 \\{)', '\\1' + registry_hosts, multiline=True) }}"
+
+# Argo CD has no Secret for the local cluster until one is written; this one
+# keeps its defaults and adds what the ApplicationSet selects and reads.
+- name: Name the registry on the local cluster's Argo CD Secret
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ gitops_local_cluster_secret }}"
+        namespace: "{{ gitops_namespace }}"
+        labels:
+          argocd.argoproj.io/secret-type: cluster
+          # Selected by ai-factory's charts/delivery, which reads the annotation.
+          factory.nextdeploy.io/registry-cluster: "true"
+        annotations:
+          factory.nextdeploy.io/registry: "{{ gitops_factory_registry }}"
+      type: Opaque
+      stringData:
+        name: in-cluster
+        server: https://kubernetes.default.svc
+        config: '{"tlsClientConfig":{"insecure":false}}'
+
+...
