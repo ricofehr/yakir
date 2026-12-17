@@ -11,6 +11,11 @@ gitops_argocd_tracing_params:
   otlp.insecure: true
 
 gitops_repo_secret: "ai-factory-repo"
+# Argo CD's repository Secret for the deployments repository.
+gitops_apps_repo_secret: "factory-deployments-repo"
+# The local cluster's Argo CD Secret, labelled and annotated for ai-factory's
+# delivery ApplicationSet (charts/delivery, tasks/factory_registry.yml).
+gitops_local_cluster_secret: "in-cluster"
 gitops_masterkey_secret: "litellm-masterkey"
 gitops_llama_secret: "llama-credentials"
 gitops_keycloak_secret: "keycloak-admin"

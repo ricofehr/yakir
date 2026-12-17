@@ -39,6 +39,10 @@ declare GITHUB_RUNNERS_APP_ID=""
 declare GITHUB_RUNNERS_APP_INSTALLATION_ID=""
 declare GITHUB_RUNNERS_APP_KEY_FILE=""
 declare GITHUB_RUNNERS_REPOS=""
+declare FACTORY_DEPLOYMENTS_REPO=""
+declare FACTORY_DEPLOYMENTS_SSH_KEY=""
+declare FACTORY_REGISTRY=""
+declare FACTORY_REGISTRY_IP=""
 declare ANSIBLE_TAGS=""
 declare -a ANSIBLE_TAGS_PARAM=()
 declare CLOUD_IN_K8S=""
@@ -90,6 +94,13 @@ Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
 --github-runners-app-key-file xxxx
                                   file holding that App's private key (.pem)
 --github-runners-repos a,b        repositories with a runner scale set, each getting a job namespace ai-gh-jobs-<name>
+--factory-deployments-repo xxxx   the factory's deployments repository url (as Argo CD reads it, e.g. git@github.com:<owner>/<repo>.git);
+                                  with --factory-deployments-ssh-key, enables the factory-apps project
+--factory-deployments-ssh-key xxxx
+                                  private half of a read-only deploy key of that repository
+--factory-registry xxxx           host name of the registry the factory's builds push to: added to CoreDNS and
+                                  named on Argo CD's local cluster Secret (the nodes must already resolve it)
+--factory-registry-ip xxxx        the address that name resolves to, default is --host-ip
 --cloud-in-k8s                    install the cloud-in-k8s prerequisites (shared CNI directory, Kube-OVN, Multus, CDI, KubeVirt);
                                   once given for a cluster, give it on every later run
 --nat-external-cidr xxxx          network the NAT gateways take their external addresses from: the host's own network,
@@ -254,6 +265,26 @@ while (($# > 0)); do
       GITHUB_RUNNERS_REPOS="$1"
       shift
       ;;
+    --factory-deployments-repo)
+      shift
+      FACTORY_DEPLOYMENTS_REPO="$1"
+      shift
+      ;;
+    --factory-deployments-ssh-key)
+      shift
+      FACTORY_DEPLOYMENTS_SSH_KEY="$1"
+      shift
+      ;;
+    --factory-registry)
+      shift
+      FACTORY_REGISTRY="$1"
+      shift
+      ;;
+    --factory-registry-ip)
+      shift
+      FACTORY_REGISTRY_IP="$1"
+      shift
+      ;;
     --cloud-in-k8s)
       shift
       CLOUD_IN_K8S="true"
@@ -397,6 +428,29 @@ fi
 [[ -n "$GITOPS_SSH_KEY" ]] && GITOPS_PARAMS+=(-e "gitops_repo_ssh_key=$GITOPS_SSH_KEY")
 [[ -n "$LLAMA_API_KEY" ]] && GITOPS_PARAMS+=(-e "gitops_llama_api_key=$LLAMA_API_KEY")
 [[ -n "$GITHUB_TOKEN" ]] && GITOPS_PARAMS+=(-e "gitops_github_token=$GITHUB_TOKEN")
+# The factory's delivery: its deployments repository (both values or none, the
+# key as an absolute path, read on this host like --gitops-ssh-key) and its
+# registry (a name and an address). Part of the gitops role, so --gitops-repo too.
+if [[ -n "$FACTORY_DEPLOYMENTS_REPO$FACTORY_DEPLOYMENTS_SSH_KEY" ]]; then
+  if [[ -z "$FACTORY_DEPLOYMENTS_REPO" || -z "$FACTORY_DEPLOYMENTS_SSH_KEY" || -z "$GITOPS_REPO" ]]; then
+    echo "--factory-deployments-repo and --factory-deployments-ssh-key go together, with --gitops-repo"
+    deployhelp
+  fi
+  if [[ ! -r "$FACTORY_DEPLOYMENTS_SSH_KEY" ]]; then
+    echo "cannot read $FACTORY_DEPLOYMENTS_SSH_KEY"
+    deployhelp
+  fi
+  GITOPS_PARAMS+=(-e "gitops_apps_repo_url=$FACTORY_DEPLOYMENTS_REPO"
+    -e "gitops_apps_repo_ssh_key=$(realpath "$FACTORY_DEPLOYMENTS_SSH_KEY")")
+fi
+[[ -n "$FACTORY_REGISTRY" && -z "$FACTORY_REGISTRY_IP" ]] && FACTORY_REGISTRY_IP="$HOST_IP"
+if [[ -n "$FACTORY_REGISTRY$FACTORY_REGISTRY_IP" ]]; then
+  if [[ -z "$FACTORY_REGISTRY" || -z "$FACTORY_REGISTRY_IP" || -z "$GITOPS_REPO" ]]; then
+    echo "--factory-registry needs --factory-registry-ip and --gitops-repo"
+    deployhelp
+  fi
+  GITOPS_PARAMS+=(-e "gitops_factory_registry=$FACTORY_REGISTRY" -e "gitops_factory_registry_ip=$FACTORY_REGISTRY_IP")
+fi
 # The App's IDs are not secret; its key travels as a path, like --gitops-ssh-key.
 if [[ -n "$GITHUB_RUNNERS_APP_ID" ]]; then
   GITOPS_PARAMS+=(-e "gitops_github_runners_app_id=$GITHUB_RUNNERS_APP_ID"

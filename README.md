@@ -936,6 +936,65 @@ Secret when a listener starts, so then restart the listeners
 4. Delete the namespaces `arc-system`, `ai-gh-runners` and `ai-gh-jobs-*`, which takes the
    Secret, the LimitRanges and the quotas with them.
 
+### Factory delivery
+
+ai-factory builds images on a BuildKit daemon in the cluster and delivers the factory's apps
+from a deployments repository, one `prod-<app>` namespace each. What it cannot render itself
+comes from this role:
+
+| Flag | Variable |
+|------|----------|
+| `--factory-deployments-repo` | `gitops_apps_repo_url`, the deployments repository as Argo CD reads it |
+| `--factory-deployments-ssh-key` | `gitops_apps_repo_ssh_key`, the private half of a **read-only** deploy key, a path on the controller |
+| `--factory-registry` | `gitops_factory_registry`, the host name of the registry the builds push to |
+| `--factory-registry-ip` | `gitops_factory_registry_ip`, its address (bare metal: `--host-ip` by default) |
+
+The two repository flags go together, and so do the two registry flags (the scripts refuse
+half a pair), each with `--gitops-repo`. Like the runner flags, keep them in the wrapper: a
+later `gitops` run without them leaves the project and the cluster Secret below as they are,
+but no longer updates them.
+
+Builds run in a job namespace of their own per build repository,
+`ai-gh-jobs-<repository>-build`, where only the build runner acts: list `<repository>-build` in
+`--github-runners-repos` and it gets the job namespaces' policies, limits and quota like any other.
+
+Always, with the gitops role:
+
+- **`ai-build`**, at Pod Security `privileged`: BuildKit runs there as root of a pod user
+  namespace, with mount capabilities, under the **`buildkitd` AppArmor profile** the `crio` role
+  loads on every node (`--ansible-tags apparmor`). The Localhost AppArmor policy admits a
+  Localhost profile in `ai-build` and `kube-system` only. `ai-build` is a destination of the
+  root project, not a whitelisted Namespace name.
+- **The `factory-apps-*` admission policies** on `prod-*` namespaces: such a namespace is held to
+  Pod Security baseline or restricted and must carry `factory.nextdeploy.io/app-namespace`;
+  an Ingress or a Certificate there may only name `<app>.apps.<domain>` (from
+  `letsencrypt-prod` or `letsencrypt-staging`); its quota is capped; no pod starts before the
+  quota exists; Services stay ClusterIP; no Traefik or Gateway routes.
+
+With the repository flags:
+
+- **The AppProject `factory-apps`**: the deployments repository as its only source, `prod-*` as
+  its only destinations, no cluster-scoped kind but a Namespace of those names, and a whitelist
+  of the kinds the app chart renders.
+- **The repository Secret `factory-deployments-repo`** in Argo CD's namespace, with the deploy key.
+
+With the registry flags:
+
+- **CoreDNS** resolves the name to the address, from a block between `# BEGIN yakir factory
+  registry` and `# END yakir factory registry` in its default server block, rewritten on every
+  run (its `reload` plugin applies it without a restart). The nodes must already resolve it,
+  as for `--container-registry-mirror`.
+- **Argo CD's local cluster Secret** (`in-cluster`) is labelled
+  `factory.nextdeploy.io/registry-cluster` and annotated `factory.nextdeploy.io/registry`: the
+  delivery ApplicationSet selects it and hands the name to every app's chart, so no repository
+  writes it.
+
+Applying it to a running cluster: `deploy-yakir --ansible-tags apparmor,gitops` with the four
+flags. Reverting: drop the flags, then delete the CoreDNS block, the `in-cluster` Secret, the
+`factory-deployments-repo` Secret, the `factory-apps` AppProject, the `factory-apps-*` policies
+and bindings, the `ai-build` namespace, and on every node the `buildkitd` profile
+(`apparmor_parser -R /etc/apparmor.d/buildkitd`, then delete the file).
+
 ### Applying to a live cluster
 
 `--ansible-tags` runs only the roles and tasks carrying those tags. The `kubectl proxy`
@@ -961,8 +1020,10 @@ kubectl -n kube-gitops get secret argocd-initial-admin-secret \
 
 ### Removing the GitLab-era leftovers
 
-The gitops role no longer sets up GitLab, its runners, BuildKit or the `factory-apps`
-delivery project, and HAProxy and Traefik no longer carry Git over SSH. A cluster deployed
+The gitops role no longer sets up GitLab or its runners, and HAProxy and Traefik no longer
+carry Git over SSH. (BuildKit's namespace and profile and the `factory-apps` project and
+policies came back later, for GitHub, under [Factory delivery](#factory-delivery): skip their
+lines below on a cluster that uses it.) A cluster deployed
 before keeps what those versions created. Once ai-factory has removed its GitLab applications,
 delete it by hand, once. First replay `haproxy`, `ingress` and `gitops`
 (`--ansible-tags haproxy,ingress,gitops`) with the two flags removed from any wrapper (the
