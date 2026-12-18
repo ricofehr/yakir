@@ -17,10 +17,17 @@
 
 ## 2. Live (after merge, on the bare-metal cluster)
 
-- [ ] 2.1 Back up the wrapper, add the four flags, run `deploy-yakir --ansible-tags apparmor,gitops`.
+- [x] 2.1 Back up the wrapper, add the four flags, run `deploy-yakir --ansible-tags apparmor,gitops`.
   Verify: `failed=0`; the `buildkitd` profile is loaded; `ai-build` is `privileged`;
   `factory-apps` and `factory-deployments-repo` exist; the 8 policies have no type-checking
   warning.
-- [ ] 2.2 Server-side dry runs: an Ingress for a foreign host in a `prod-` namespace refused; a
+
+  Result: `failed=0`; the profile is loaded; `ai-build` is `privileged`; `factory-apps` and
+  `factory-deployments-repo` exist; no policy reports a type-checking warning.
+- [x] 2.2 Server-side dry runs: an Ingress for a foreign host in a `prod-` namespace refused; a
   Localhost profile in `ai-llm` refused, `buildkitd` in `ai-build` admitted. A pod resolves the
   registry name. Replay `gitops`: one CoreDNS block. All Argo CD apps Synced/Healthy.
+
+  Result: the three dry runs gave the expected answers; the registry name resolved in a pod (the build
+  pushed to it by name from the `buildkitd` pod); a `gitops` replay reported `changed=0` and the
+  Corefile still holds one block; every Argo CD app was Synced/Healthy.
