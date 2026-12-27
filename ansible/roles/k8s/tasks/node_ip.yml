@@ -1,0 +1,35 @@
+---
+
+# Without --node-ip the kubelet registers an address it finds itself (its host
+# name's, else the first of the default-route interface): on bare metal the
+# ingress address can come before the host's at boot, a VIP or a NAT address
+# elsewhere, and host-network pods such as Kube-OVN's databases then bind it.
+- name: Refuse a node address that is not a routable IPv4 address
+  ansible.builtin.assert:
+    that:
+      - k8s_node_ip is match('(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}\Z')
+      - k8s_node_ip.split('.') | map('int') | max <= 255
+      # 0.0.0.0 makes the kubelet auto-detect again; loopback, link-local,
+      # multicast and broadcast are never a node's address.
+      - k8s_node_ip.split('.')[0] | int not in [0, 127] and k8s_node_ip.split('.')[0] | int < 224
+      - not k8s_node_ip.startswith('169.254.')
+    fail_msg: "k8s_node_ip must be the node's IPv4 address, not '{{ k8s_node_ip }}'."
+    quiet: true
+
+# /etc/default/kubelet is the override kubeadm's drop-in reads at every kubelet
+# start and never rewrites, so this holds for a fresh node, a running one and
+# after a reboot. The kubelet package ships it; yakir sets no other extra
+# argument.
+- name: Set the kubelet's node address
+  become: true
+  ansible.builtin.lineinfile:
+    path: /etc/default/kubelet
+    regexp: '^KUBELET_EXTRA_ARGS='
+    line: "KUBELET_EXTRA_ARGS=--node-ip={{ k8s_node_ip }}"
+  notify: Restart kubelet service
+
+# Now: later tasks talk to the cluster through this node.
+- name: Restart the kubelet now if its node address changed
+  ansible.builtin.meta: flush_handlers
+
+...
