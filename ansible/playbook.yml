@@ -94,6 +94,10 @@
     - role: virtualization
       tags: ["cluster", "virtualization"]
       when: global_cloud_in_k8s_enabled | bool
+    # The node's GPUs as DRA devices, claimed by ai-factory's inference engine.
+    - role: gpu
+      tags: ["cluster", "gpu"]
+      when: global_gpu_enabled | bool
     - role: bench
       tags: ["cluster", "bench"]
     - role: gitops

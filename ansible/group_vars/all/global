@@ -34,6 +34,7 @@ global_kube_ovn_version: "v1.17.2"
 global_multus_version: "v4.3.2"
 global_cdi_version: "v1.67.0"
 global_kubevirt_version: "v1.10.0"
+global_gpu_dra_driver_version: "v1.1.0"
 global_local_path_version: "v0.0.38"
 
 global_linux_arch: "amd64"
@@ -84,5 +85,11 @@ global_local_path_dir: "/opt/k8s-pvs"
 # without it none of those is installed and the CNI is configured as before.
 # Once on for a cluster, keep it on for every later run (see the README).
 global_cloud_in_k8s_enabled: false
+
+# GPUs as DRA devices: AMD's DRA driver, the gpu.amd.com DeviceClass and
+# node_exporter's drm collector. Set by deploy-to-baremetal --gpu, the only
+# path whose node has GPUs. Off by default; once on for a cluster, keep it on
+# for every later run (turning it off uninstalls nothing, see the README).
+global_gpu_enabled: false
 
 ...

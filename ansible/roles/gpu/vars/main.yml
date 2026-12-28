@@ -1,0 +1,31 @@
+---
+
+# The chart archive of the pinned release, and the images it runs. The driver
+# runs privileged on every node, with the host's /dev, /sys and /lib/modules: it
+# is installed only from the archive this role was written against, and its
+# images only by digest. Bump all three with gpu_dra_driver_version.
+gpu_chart: "k8s-gpu-dra-driver"
+gpu_chart_url: "https://rocm.github.io/k8s-gpu-dra-driver/charts/{{ gpu_chart }}-{{ gpu_dra_driver_version }}.tgz"
+gpu_chart_sha256: "a692a1c99545fd70b3268f6ffefc39ebd25766cae3e539836b8b5a59848fac2a"
+# The chart writes repository:tag, so a tag carrying a digest pins the image.
+gpu_driver_image_tag: "{{ gpu_dra_driver_version }}@sha256:7f093b6abd1b138887abdf6a2e92bc75c1ec926477b03989ab542f3bb1586420"
+gpu_init_image: "docker.io/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+
+# The driver's name, which is also the name of the DeviceClass the chart creates.
+gpu_driver: "gpu.amd.com"
+# Where the driver writes its CDI specs (the chart's cdi.dynamicPath): the
+# container runtime must read that directory, or claimed devices never reach
+# the pod.
+gpu_cdi_dir: "/var/run/cdi"
+# What the driver's init container waits for: amdgpu loaded, with its compute
+# interface.
+gpu_amdgpu_paths:
+  - /sys/class/kfd
+  - /sys/module/amdgpu/drivers
+gpu_plugin_selector: "app.kubernetes.io/component=kubeletplugin"
+# Devices across the driver's ResourceSlices, read after they are looked up.
+gpu_published_devices: >-
+  {{ gpu_slices.resources | default([]) | map(attribute='spec')
+     | map(attribute='devices', default=[]) | map('length') | sum }}
+
+...

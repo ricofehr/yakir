@@ -26,4 +26,8 @@ monitoring_grafana_version: "6.58.8"
 monitoring_tracing_enabled: false
 monitoring_otlp_grpc_endpoint: ""
 
+# Off by default: node_exporter's drm collector (GPU memory and busy metrics),
+# only on a cluster whose GPUs are devices of the gpu role.
+monitoring_drm_collector_enabled: false
+
 ...

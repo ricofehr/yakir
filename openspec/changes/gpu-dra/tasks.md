@@ -1,0 +1,36 @@
+# Tasks
+
+## 1. Switch plumbing
+
+- [x] 1.1 Add `global_gpu_enabled: false` to `ansible/group_vars/all/global`, next to `global_cloud_in_k8s_enabled`, with a comment saying the bare-metal script sets it from `--gpu`. Verify `cd ansible && ansible-lint` is clean.
+- [x] 1.2 In `deploy-to-baremetal`: add `--gpu` to the usage text (after `--cloud-in-k8s`), a `--gpu)` case setting `GPU="true"`, and `[[ -n "$GPU" ]] && GPU_PARAMS+=(-e "global_gpu_enabled=true")` passed to the ansible-playbook call next to `CLOUD_PARAMS`. Leave `deploy-to-libvirt` alone. Verify `shellcheck -x deploy-to-libvirt deploy-to-baremetal deploy-lib.sh` is clean that `--gpu --sizing small` is refused before Ansible runs, and (by reading its catch-all, never running it) that `deploy-to-libvirt --gpu` prints the usage.
+- [x] 1.3 In `ansible/playbook.yml`, add `role: gpu`, tags `["cluster", "gpu"]`, `when: global_gpu_enabled | bool`, after `virtualization` and before `bench`, with a one-line comment. Verify `ansible-playbook --syntax-check` passes (with `ansible/inventory` linked to a sample inventory in a scratch copy).
+
+## 2. The `gpu` role
+
+- [x] 2.1 Create `ansible/roles/gpu/{defaults,vars,tasks}/main.yml` (no meta, like `kube_ovn`), the version in `global_gpu_dra_driver_version` mapped by `group_vars/leader/gpu`. `defaults/main.yml`: `gpu_dra_driver_version: "v1.1.0"`, `gpu_namespace: "kube-amd-gpu"`, `gpu_install_timeout`, `gpu_chart_dir: "{{ ansible_facts['env']['HOME'] }}/.k8s-gpu-dra-driver"`, `gpu_hosts: "{{ groups['managers'] + groups['nodes'] }}"`. `vars/main.yml`: the chart name, URL, sha256 `a692a1c9…48fac2a`, the two image references pinned by digest (design §2), the CDI dir `/var/run/cdi`, driver name `gpu.amd.com`, the plugin pod selector. Comment that the checksum is bumped together with the version. Verify ansible-lint is clean.
+- [x] 2.2 Prechecks in `tasks/main.yml` (design §5): the raw `/apis/resource.k8s.io/v1` call, then a `stat` of `/sys/class/kfd` and `/sys/module/amdgpu/drivers` on each host of `gpu_hosts`, then `crio status config` delegated to each host with become, and an assert that its `cdi_spec_dirs` lists the CDI dir (as `/var/run/cdi` or `/run/cdi`), naming the host. All before the chart is fetched; the fetch before the namespace. Every check uses `changed_when: false`. Verify ansible-lint is clean, and check the assert expression with `ansible localhost -m debug` against a sample `crio status config` output with and without `/var/run/cdi`.
+- [x] 2.3 Install (design §1, §3, §4): the namespace at `privileged`, the chart dir, `get_url` with `checksum: sha256:…`, then `kubernetes.core.helm` release `k8s-gpu-dra-driver` from the local archive, `wait: true`, values `image.tag`, `kubeletPlugin.containers.init.image`, `deviceClass.create: true`, `deviceClass.extendedResourceName: ""`. Verify ansible-lint is clean, and `helm template` of the archive with those values (in the scratchpad) renders both images with `@sha256:`, no `extendedResourceName` and no webhook.
+- [x] 2.4 Postchecks (design §6): `kubectl wait pod` on the plugin selector with `--field-selector=status.phase!=Failed,status.phase!=Succeeded`; a `k8s_info` on ResourceSlices filtered by `spec.driver` with `until` (devices summed ≥ 1), `retries` and `delay`, and a `fail_msg` naming the driver; `k8s_info` on the DeviceClass, asserted present. Verify ansible-lint is clean and the `until` expression with `ansible localhost -m debug` against sample results with 0 and 2 devices.
+
+## 3. Monitoring and gitops
+
+- [x] 3.1 Add `monitoring_drm_collector_enabled: false` to `ansible/roles/monitoring/defaults/main.yml`, `monitoring_drm_collector_enabled: "{{ global_gpu_enabled }}"` to `ansible/group_vars/leader/monitoring`, and `prometheus-node-exporter.extraArgs` to the Prometheus values (design §8). Verify ansible-lint is clean, and `helm template prometheus-28.13.0.tgz` (scratchpad) with `extraArgs: []` gives a node-exporter DaemonSet identical to the chart's default, and with `['--collector.drm']` carries the argument.
+- [x] 3.2 In `ansible/roles/gitops/defaults/main.yml`, add `gitops_claw_namespace: "ai-claw"` with a comment (destination only, `restricted`, the claw chart arrives later) and append it to `gitops_project_destinations`, not `gitops_project_namespaces`. In `tasks/main.yml`, after the console namespace task, add "Create the claw namespace at Pod Security restricted". Verify ansible-lint is clean, and render `app-project.yml.j2` with the role's defaults (scratch playbook): `ai-claw` is a destination and not a whitelisted Namespace.
+
+## 4. Documentation
+
+- [x] 4.1 `README.md`: a "GPU devices (DRA)" section after the cloud-in-k8s one: what `--gpu` installs, the prechecks, pinning, how a pod claims the GPUs (a ResourceClaimTemplate example with `allocationMode: All`), the drm collector, applying it to a live node (`--ansible-tags gpu,monitoring,gitops`, keep `--gpu` on every run) and "Reverting" (uninstall, then the ResourceSlice, `/var/run/cdi/k8s.gpu.amd.com-gpu_common.yaml`, `/var/lib/kubelet/plugins/gpu.amd.com/`, the namespace, replay monitoring). Add `--gpu` to the bare-metal options block, the `ai-claw` namespace to "What the root project is allowed to do", and the `gpu` role to the Components list. Verify the flag text matches `./deploy-to-baremetal -h` and that no site data appears.
+- [x] 4.2 `CHANGELOG/CHANGELOG-1.5.md`: one entry in the file's style covering `--gpu`, the pinned DRA driver, the drm collector and the `ai-claw` namespace. Verify it names no installation value.
+
+## 5. Integration, and the live node
+
+- [x] 5.1 Run `cd ansible && ansible-lint` and the `lint` job's commands from `CLAUDE.md` (shellcheck, `terraform fmt -check`, tflint); all clean. Run `openspec validate gpu-dra --strict`; valid. Scan the diff and this change folder for site data (host names, private prefixes, home paths, key prefixes); no hit.
+- [ ] 5.2 After merge, on the live node (owner): fast-forward the checkout, add `--gpu` to the deploy wrapper (with a backup), and run `--ansible-tags gpu,monitoring,gitops`. Verify `kubectl get resourceslices -o wide` lists the cards under driver `gpu.amd.com`, `kubectl get deviceclass gpu.amd.com` exists, `ai-claw` enforces `restricted` and refuses a root pod (`kubectl run claw-root-test -n ai-claw --image=busybox --dry-run=server --overrides='{"spec":{"securityContext":{"runAsUser":0}}}'` is rejected by Pod Security), a replay reports `changed=0` on the `gpu` tasks, and `kubectl api-versions | grep resource.k8s.io` is recorded (whether the chart's v1beta1-only ResourceSlice policy can match, see design Risks).
+- [ ] 5.3 After merge (owner): a throwaway pod in a scratch namespace (non-root, all capabilities dropped, RuntimeDefault seccomp) with an `allocationMode: All` claim on `gpu.amd.com` lists `/dev/kfd` and `/dev/dri/renderD*`. Prometheus returns `node_drm_memory_vram_used_bytes` for each card. Then delete the test objects.
+
+## Workflow follow-up
+
+- A later yakir MR adds the admission policy that pins the claw agent pods' image in `ai-claw`, before ai-factory's claw chart (brief MR 5).
+- ai-factory MR 2 (engine in `charts/llm-gateway`) can start once 5.2 holds.
+- The archive workflow archives this change once every box above is ticked.

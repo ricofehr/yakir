@@ -162,6 +162,21 @@
         name: "{{ gitops_cloud_console_namespace }}"
   when: gitops_cloud_in_k8s_enabled | bool
 
+# Created here, before the claw's chart exists, for the same reason: Argo CD
+# would create it with no Pod Security level at all.
+- name: Create the claw's namespace at Pod Security restricted
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        labels:
+          kubernetes.io/metadata.name: "{{ gitops_claw_namespace }}"
+          name: "{{ gitops_claw_namespace }}"
+          pod-security.kubernetes.io/enforce: restricted
+        name: "{{ gitops_claw_namespace }}"
+
 - name: Create the factory's build namespace at Pod Security privileged
   kubernetes.core.k8s:
     state: present

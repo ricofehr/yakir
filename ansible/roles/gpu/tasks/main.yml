@@ -1,0 +1,172 @@
+---
+
+# Prerequisites first: a failure here stops the run before anything of the
+# driver exists on the cluster.
+- name: Check the API server serves Dynamic Resource Allocation (resource.k8s.io/v1)
+  ansible.builtin.command: kubectl get --raw /apis/resource.k8s.io/v1
+  changed_when: false
+  register: gpu_dra_api
+  failed_when: false
+
+- name: Refuse a cluster without the DRA API
+  ansible.builtin.assert:
+    that: gpu_dra_api.rc == 0
+    quiet: true
+    fail_msg: >-
+      The API server does not serve resource.k8s.io/v1, which the GPU driver
+      publishes its devices through: {{ gpu_dra_api.stderr | default('') }}.
+      Nothing was installed.
+
+# The driver's init container waits for amdgpu forever: without it Helm would
+# only time out, after minutes, with no word on why.
+- name: Look for the amdgpu kernel driver on every node
+  ansible.builtin.stat:
+    path: "{{ item.1 }}"
+  delegate_to: "{{ item.0 }}"
+  loop: "{{ gpu_hosts | product(gpu_amdgpu_paths) | list }}"
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1 }}"
+  register: gpu_amdgpu_stat
+
+- name: Refuse a node where amdgpu is not loaded
+  ansible.builtin.assert:
+    that: item.stat.isdir | default(false)
+    quiet: true
+    fail_msg: >-
+      {{ item.item.1 }} is missing on {{ item.item.0 }}: the amdgpu kernel
+      driver is not loaded, so the GPU driver could never start there. Bind the
+      cards to amdgpu on the host first. Nothing was installed.
+  loop: "{{ gpu_amdgpu_stat.results }}"
+  loop_control:
+    label: "{{ item.item.0 }}: {{ item.item.1 }}"
+
+- name: Read the running cri-o configuration of every node
+  ansible.builtin.command: crio status config
+  become: true
+  delegate_to: "{{ item }}"
+  loop: "{{ gpu_hosts }}"
+  changed_when: false
+  register: gpu_crio_config
+
+# cri-o lists cdi_spec_dirs over several lines: the check looks for the
+# driver's directory anywhere inside that one array, under either of its names
+# (/var/run is a link to /run).
+- name: Refuse a node whose cri-o does not read the driver's CDI specs
+  ansible.builtin.assert:
+    that: >-
+      item.stdout is regex('cdi_spec_dirs\s*=\s*\[[^\]]*"(/var)?'
+                           ~ (gpu_cdi_dir | regex_replace('^/var/run/', '/run/') | regex_escape) ~ '/?"')
+    quiet: true
+    fail_msg: >-
+      cri-o on {{ item.item }} does not list {{ gpu_cdi_dir }} in cdi_spec_dirs:
+      the devices of a GPU claim would never reach the pod. Add it to cri-o's
+      configuration (cri-o reads /etc/cdi and /var/run/cdi by default) and
+      restart cri-o. Nothing was installed.
+  loop: "{{ gpu_crio_config.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Before anything is applied to the cluster: an archive that is not the pinned
+# one stops the run here.
+- name: Create the directory holding the pinned GPU driver chart
+  ansible.builtin.file:
+    path: "{{ gpu_chart_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Fetch the GPU driver chart, pinned by checksum
+  ansible.builtin.get_url:
+    url: "{{ gpu_chart_url }}"
+    dest: "{{ gpu_chart_dir }}/{{ gpu_chart }}-{{ gpu_dra_driver_version }}.tgz"
+    checksum: "sha256:{{ gpu_chart_sha256 }}"
+    mode: "0640"
+
+# Created here rather than by Helm, which would leave it without a Pod Security
+# level: the driver's kubelet plugin runs privileged.
+- name: Create the GPU driver's namespace at Pod Security privileged
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ gpu_namespace }}"
+        labels:
+          kubernetes.io/metadata.name: "{{ gpu_namespace }}"
+          name: "{{ gpu_namespace }}"
+          pod-security.kubernetes.io/enforce: privileged
+
+# No extended resource: a GPU is taken through a ResourceClaim only, never by a
+# stray amd.com/gpu limit. No webhook, no partitioning: whole cards only.
+- name: Deploy the AMD GPU DRA driver
+  kubernetes.core.helm:
+    name: "{{ gpu_chart }}"
+    chart_ref: "{{ gpu_chart_dir }}/{{ gpu_chart }}-{{ gpu_dra_driver_version }}.tgz"
+    release_namespace: "{{ gpu_namespace }}"
+    wait: true
+    timeout: "{{ gpu_install_timeout }}"
+    values:
+      image:
+        tag: "{{ gpu_driver_image_tag }}"
+      kubeletPlugin:
+        containers:
+          init:
+            image: "{{ gpu_init_image }}"
+      deviceClass:
+        create: true
+        extendedResourceName: ""
+      webhook:
+        enabled: false
+      cdi:
+        dynamicPath: "{{ gpu_cdi_dir }}"
+
+# Helm only waits when it installs or upgrades: on a replay this is the check
+# that the plugin still runs. Terminal pods are excluded, an Evicted one never
+# goes Ready.
+- name: Wait for the GPU driver's kubelet plugin pods to be ready
+  ansible.builtin.command: >-
+    kubectl wait pod --namespace={{ gpu_namespace }}
+    --selector={{ gpu_plugin_selector }}
+    --field-selector=status.phase!=Failed,status.phase!=Succeeded
+    --for=condition=Ready --timeout=600s
+  changed_when: false
+
+# The plugin publishes its ResourceSlices a moment after it is ready.
+- name: Wait for the GPU driver to publish its devices
+  kubernetes.core.k8s_info:
+    api_version: resource.k8s.io/v1
+    kind: ResourceSlice
+    field_selectors:
+      - "spec.driver={{ gpu_driver }}"
+  register: gpu_slices
+  until: gpu_published_devices | int > 0
+  retries: "{{ gpu_publish_retries }}"
+  delay: "{{ gpu_publish_delay }}"
+  failed_when: false
+
+- name: Refuse a driver that publishes no device
+  ansible.builtin.assert:
+    that: gpu_published_devices | int > 0
+    quiet: true
+    fail_msg: >-
+      The {{ gpu_driver }} driver runs but publishes no device in a
+      ResourceSlice: no GPU can be claimed. Check that the cards are bound to
+      the amdgpu kernel driver and read the kubelet plugin's logs in
+      {{ gpu_namespace }}.
+
+- name: Look up the GPU DeviceClass
+  kubernetes.core.k8s_info:
+    api_version: resource.k8s.io/v1
+    kind: DeviceClass
+    name: "{{ gpu_driver }}"
+  register: gpu_device_class
+
+- name: Refuse a cluster without the GPU DeviceClass
+  ansible.builtin.assert:
+    that: gpu_device_class.resources | length == 1
+    quiet: true
+    fail_msg: >-
+      The DeviceClass {{ gpu_driver }} does not exist: pods cannot claim the
+      GPUs. The chart creates it with deviceClass.create; check the release.
+
+...

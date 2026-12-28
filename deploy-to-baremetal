@@ -52,6 +52,8 @@ declare NAT_EXTERNAL_EXCLUDE_IPS=""
 declare RESERVED_POD_RANGE=""
 declare NO_POD_RANGE_CHECK=""
 declare -a CLOUD_PARAMS=()
+declare GPU=""
+declare -a GPU_PARAMS=()
 
 
 # Help function
@@ -112,6 +114,8 @@ Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
                                   its compute.reservedRanges, e.g. 10.244.0.0/16 (needed by --cloud-in-k8s with -c cilium)
 --no-pod-range-check              with --cloud-in-k8s -c cilium, skip that check instead, for nodes spanning several /16s
                                   (reserve every one of them in the platform)
+--gpu                             make the node's AMD GPUs allocatable through DRA (pinned AMD DRA driver, DeviceClass
+                                  gpu.amd.com) and collect their metrics; once given for a cluster, give it on every later run
 --ansible-tags xxxx               only run the ansible roles with these tags (comma separated), e.g. on a live cluster
 EOF
 
@@ -289,6 +293,10 @@ while (($# > 0)); do
       shift
       CLOUD_IN_K8S="true"
       ;;
+    --gpu)
+      shift
+      GPU="true"
+      ;;
     --nat-external-cidr)
       shift
       NAT_EXTERNAL_CIDR="$1"
@@ -369,6 +377,11 @@ if [[ ! "$CNI_PLUGIN" =~ ^(flannel|calico|cilium)$ ]]; then
 fi
 if [[ ! "$SIZING" =~ ^(small|medium|large)$ ]]; then
   echo "--sizing must be small, medium or large: '$SIZING'"
+  deployhelp
+fi
+# The small sizing has no monitoring, so the GPUs' metrics would silently be missing.
+if [[ -n "$GPU" && "$SIZING" == "small" ]]; then
+  echo "--gpu needs --sizing medium or large: the small sizing has no monitoring for the GPU metrics"
   deployhelp
 fi
 if [[ ! "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
@@ -467,6 +480,7 @@ if [[ -n "$NAT_EXTERNAL_CIDR" ]]; then
   CLOUD_PARAMS+=(-e "multus_external_cidr=$NAT_EXTERNAL_CIDR" -e "multus_external_gateway=$NAT_EXTERNAL_GATEWAY"
                  -e "multus_external_exclude_ips=$NAT_EXTERNAL_EXCLUDE_IPS" -e "multus_external_interface=$INGRESS_INTERFACE")
 fi
+[[ -n "$GPU" ]] && GPU_PARAMS+=(-e "global_gpu_enabled=true")
 [[ -n "$ANSIBLE_TAGS" ]] && ANSIBLE_TAGS_PARAM=(--tags "$ANSIBLE_TAGS")
 [[ -n "$ASK_BECOME_PASS" ]] && BECOME_PARAM=(--ask-become-pass)
 [[ -n "$SSH_KEY" ]] && SSH_KEY_ARGS=(-i "$SSH_KEY")
@@ -523,6 +537,6 @@ $ANSIBLEPATH -i baremetalinventory \
 -e "cni_plugin=$CNI_PLUGIN" -e "global_domain=$K8S_DOMAIN" -e "global_cert_issuer=$CERTISSUER" \
 -e "backup_s3_url=$BACKUP_SERVER_URL" -e "backup_s3_accesskey_id=$BACKUP_ACCESS_KEY" \
 -e "backup_s3_accesskey_secret=$BACKUP_ACCESS_SECRET" -e "backup_s3_region=$BACKUP_REGION" \
-"${MIRROR_PARAMS[@]}" "${GITOPS_PARAMS[@]}" "${CLOUD_PARAMS[@]}" "${ANSIBLE_TAGS_PARAM[@]}"
+"${MIRROR_PARAMS[@]}" "${GITOPS_PARAMS[@]}" "${CLOUD_PARAMS[@]}" "${GPU_PARAMS[@]}" "${ANSIBLE_TAGS_PARAM[@]}"
 
 popd > /dev/null

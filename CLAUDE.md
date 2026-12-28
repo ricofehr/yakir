@@ -59,7 +59,7 @@ ansible/
   group_vars/{leader,managers,nodes}/
   sizing_vars/             per-sizing topology (small/medium/large VMs, baremetal)
   inventories/             inventory_small | inventory_medium | inventory_large
-  roles/                   25 roles, see README for the one-line description of each
+  roles/                   26 roles, see README for the one-line description of each
 tf/libvirt/                KVM provisioning
 vagrantfiles/              one Vagrantfile flavour per sizing
 ```
