@@ -249,6 +249,10 @@
         persistentVolume:
           storageClass: "{{ monitoring_storage_class }}"
           size: "{{ monitoring_prometheus_storage_size }}"
+      # The drm collector reads the amdgpu cards' VRAM and busy figures from
+      # sysfs. Off, the list is the chart's own default: nothing rolls out.
+      prometheus-node-exporter:
+        extraArgs: "{{ ['--collector.drm'] if monitoring_drm_collector_enabled | bool else [] }}"
 
 - name: Add grafana chart repo
   kubernetes.core.helm_repository:

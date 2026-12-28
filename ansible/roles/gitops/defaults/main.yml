@@ -62,6 +62,10 @@ gitops_cloud_in_k8s_namespace: "cloud-in-k8s"
 # can relabel it to a weaker Pod Security level or prune it with the copy of
 # the console's credential it holds.
 gitops_cloud_console_namespace: "gcloud-console"
+# The claw's namespace: its hub and the agent pods it starts, one per group.
+# Created at Pod Security restricted and a destination only, like the
+# console's, so the Namespace object and its level stay this role's.
+gitops_claw_namespace: "ai-claw"
 # Its chart is sourced from its own repository, a second source of the project
 # on such a cluster. Argo CD compares the url as a plain string: keep it as the
 # Application writes it. Anything that chart renders is synced with the
@@ -138,10 +142,12 @@ gitops_watched_app_namespaces:
 
 # Destinations permitted for the ai-factory AppProject. Includes factory-managed
 # namespaces plus application workload namespaces watched by NextSRE. The
-# console's, the GitHub runners' and the build namespaces are destinations only,
-# never whitelisted Namespace names: their Pod Security level stays this role's.
+# console's, the claw's, the GitHub runners' and the build namespaces are
+# destinations only, never whitelisted Namespace names: their Pod Security level
+# stays this role's.
 gitops_project_destinations: >-
-  {{ gitops_project_namespaces + gitops_watched_app_namespaces + [gitops_build_namespace]
+  {{ gitops_project_namespaces + gitops_watched_app_namespaces
+     + [gitops_build_namespace, gitops_claw_namespace]
      + ([gitops_cloud_console_namespace] if gitops_cloud_in_k8s_enabled | bool else [])
      + (gitops_github_runners_namespaces if gitops_github_runners_enabled | bool else []) }}
 gitops_nextsre_namespace: "nextsre"

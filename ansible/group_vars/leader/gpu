@@ -1,0 +1,5 @@
+---
+
+gpu_dra_driver_version: "{{ global_gpu_dra_driver_version }}"
+
+...

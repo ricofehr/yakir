@@ -1,0 +1,15 @@
+---
+
+gpu_dra_driver_version: "v1.1.0"
+gpu_namespace: "kube-amd-gpu"
+gpu_install_timeout: "10m0s"
+# Where the leader keeps the chart archive between runs.
+gpu_chart_dir: "{{ ansible_facts['env']['HOME'] }}/.k8s-gpu-dra-driver"
+# The nodes the driver runs on: each must have amdgpu loaded and a container
+# runtime injecting the CDI specs the driver writes.
+gpu_hosts: "{{ (groups['managers'] | default([])) + (groups['nodes'] | default([])) }}"
+# How long the driver may take to publish its devices once its pods are ready.
+gpu_publish_retries: 30
+gpu_publish_delay: 10
+
+...

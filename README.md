@@ -99,6 +99,7 @@ Vagrantfile                 File created (symlink to targeted file on vagrantfil
 | Multus | v4.3.2 | CNI meta-plugin attaching pods to those networks (deployed only with --cloud-in-k8s) |
 | CDI | v1.67.0 | Imports disk images into persistent volumes (deployed only with --cloud-in-k8s) |
 | KubeVirt | v1.10.0 | Runs virtual machines on the workers (deployed only with --cloud-in-k8s) |
+| AMD GPU DRA driver | v1.1.0 | Publishes the node's AMD GPUs as DRA devices of the gpu.amd.com DeviceClass (bare metal, deployed only with --gpu) |
 
 ## Vagrant deployment
 
@@ -440,7 +441,11 @@ Usage: ./deploy-to-baremetal [options]
 --ssh-user xxxx                   user Ansible connects as (sudo rights needed), default is $USER
 --ssh-key xxxx                    private key for that user, default is ssh's own choice
 --ask-become-pass                 prompt for the sudo password, when the user's sudo asks for one
+--gpu                             make the node's AMD GPUs allocatable through DRA (pinned AMD DRA driver, DeviceClass
+                                  gpu.amd.com) and collect their metrics; once given for a cluster, give it on every later run
 ```
+
+`--gpu` exists on this path only (the VM paths have no GPU) and needs `--sizing medium` or `large`, which run the monitoring the GPU metrics go to. See [GPU devices (DRA)](#gpu-devices-dra).
 
 Every other option (`-c`, `--kube-domain`, the mirrors, `--cert-issuer-type`, `--backup-*`,
 `--gitops-*`, `--llama-api-key`, `--github-token`, the `--github-runners-*` flags, `--cloud-in-k8s`, the `--nat-external-*` flags,
@@ -839,6 +844,10 @@ platform's controller creates and deletes. The git source above stays in the pro
 the GitOps repository no longer takes the platform's chart from it. Apply this (`gitops` tag)
 before the GitOps repository starts deploying the console: the other way round, the console's
 Application is refused by the project and its pod waits for a Secret that does not exist.
+
+The role also creates `ai-claw`, the namespace of the claw (its hub and the agent pods the
+hub starts), at Pod Security `restricted`, whenever GitOps is on. Like `gcloud-console`, it is a
+destination only: the Namespace object stays the role's.
 
 The namespaces the role creates for the factory (`gitops_app_namespaces`) enforce `baseline`.
 
@@ -1318,6 +1327,93 @@ namespaces first.
 - **`cni`**: only once Multus and Kube-OVN are gone, run the tag without `--cloud-in-k8s`
   and `--reserved-pod-range` or `--no-pod-range-check` (it is refused while the Multus daemon is still there). Cilium takes the CNI directory
   back and its agents restart once more.
+
+## GPU devices (DRA)
+
+`deploy-to-baremetal --gpu` makes the node's AMD GPUs allocatable to pods through
+[Dynamic Resource Allocation](https://kubernetes.io/docs/concepts/scheduling-eviction/dynamic-resource-allocation/):
+a pod claims GPUs with a ResourceClaim, and the container runtime injects their device nodes
+through CDI. No hostPath, no privileged pod, no PCI address in a manifest. The `gpu` role
+(tag `gpu`) does the following:
+
+- **Checks first, installs nothing on failure**: the API server serves `resource.k8s.io/v1`,
+  every node has the `amdgpu` kernel driver loaded (`/sys/class/kfd`), and cri-o on every node
+  lists `/var/run/cdi` (or `/run/cdi`) in its `cdi_spec_dirs` (`crio status config`). That is
+  cri-o's default; the driver writes its CDI specs there. The chart archive is checked before
+  anything is applied to the cluster.
+- **Installs AMD's [`k8s-gpu-dra-driver`](https://github.com/ROCm/k8s-gpu-dra-driver)** v1.1.0 in
+  `kube-amd-gpu`, at Pod Security `privileged` (its kubelet plugin runs privileged, with the host's
+  `/dev`, `/sys` and `/lib/modules`). The chart archive is installed only if it matches the sha256
+  pinned in `roles/gpu/vars/main.yml`, and both its images are pinned by digest there. Bump all
+  three with `global_gpu_dra_driver_version`.
+- **Creates the DeviceClass `gpu.amd.com`**, with no extended-resource mapping: a GPU is taken
+  through a claim only, never by an `amd.com/gpu` limit. No partitioning, no webhook.
+- **Checks last** that the plugin pods are Ready and that the driver publishes at least one
+  device in a ResourceSlice.
+
+The same switch enables node_exporter's `drm` collector: `node_drm_memory_vram_used_bytes`,
+`node_drm_memory_vram_size_bytes` and `node_drm_gpu_busy_percent` per amdgpu card. The cards
+must be bound to the host's `amdgpu` kernel driver; the role does not touch the host.
+
+A workload that takes every GPU of the node:
+
+```yaml
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: all-gpus
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpus
+          exactly:
+            deviceClassName: gpu.amd.com
+            allocationMode: All
+---
+# in the pod spec
+spec:
+  resourceClaims:
+    - name: gpus
+      resourceClaimTemplateName: all-gpus
+  containers:
+    - name: engine
+      resources:
+        claims:
+          - name: gpus
+```
+
+The devices are handed to the pod's user, so a non-root container with every capability dropped
+can use them without a `render` supplemental group. Scaling the workload to 0 releases the claim.
+
+### Applying it to a live node
+
+Add `--gpu` to the usual command line and replay:
+
+```bash
+./deploy-to-baremetal <your usual flags> --gpu --ansible-tags gpu,monitoring,gitops
+kubectl get resourceslices -o wide        # one slice per node, driver gpu.amd.com
+kubectl get deviceclass gpu.amd.com
+```
+
+Keep `--gpu` on every later run, like `--cloud-in-k8s`: without it the `gpu` role is skipped
+(nothing is uninstalled) and a `monitoring` replay drops the drm collector.
+
+### Reverting
+
+Stop the workloads holding a GPU claim first, then:
+
+```bash
+helm -n kube-amd-gpu uninstall k8s-gpu-dra-driver
+# the uninstall leaves the driver's state behind
+kubectl delete resourceslices --field-selector spec.driver=gpu.amd.com
+# on every node
+sudo rm -f /var/run/cdi/k8s.gpu.amd.com-gpu_common.yaml
+sudo rm -rf /var/lib/kubelet/plugins/gpu.amd.com
+kubectl delete namespace kube-amd-gpu
+```
+
+Then replay `--ansible-tags monitoring` without `--gpu` to drop the drm collector.
 
 ## Development
 
