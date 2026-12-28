@@ -14,8 +14,9 @@
 ## 3. Verify
 
 - [x] 3.1 `cd ansible && ansible-lint` clean; `openspec validate kubelet-node-ip --strict`
-- [ ] 3.2 After merge, `deploy-yakir --ansible-tags kubelet-node-ip` on the bare-metal node: the task reports no change (line already set by hand), kubelet not restarted, InternalIP is the host address
+- [x] 3.2 After merge, `deploy-yakir --ansible-tags kubelet-node-ip` on the bare-metal node: the task reports no change (line already set by hand), kubelet not restarted, InternalIP is the host address
 
 ## Live notes
 
 - 3.1: also dry-run (`--check --diff`) against the bare-metal node with its line already set by hand: `ok`, no change, no restart; `k8s_node_ip=127.0.0.1` is refused by the assert.
+- 3.2: run on the bare-metal node after the merge: `ok=5 changed=0`, kubelet not restarted, InternalIP is the host address.
