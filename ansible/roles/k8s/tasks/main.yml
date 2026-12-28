@@ -12,6 +12,12 @@
 - name: Manage local hosts file
   ansible.builtin.import_tasks: local_hosts_file.yml
 
+# Before kubeadm: the kubelet's first start, at init or join, must already
+# register this address.
+- name: Pin the kubelet's node address
+  ansible.builtin.import_tasks: node_ip.yml
+  tags: ["kubelet-node-ip"]
+
 - name: Kubernetes install via kubeadm
   ansible.builtin.import_tasks: kubeadm.yml
 

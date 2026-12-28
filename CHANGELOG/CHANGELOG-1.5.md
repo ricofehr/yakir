@@ -45,6 +45,7 @@
 
 ### Bug Fix
 
+- Pin every kubelet's node address to the one the deployment reaches the node on (`--node-ip` in `/etc/default/kubelet`, tag `kubelet-node-ip`): without it the bare-metal node registered the ingress address after a reboot, Kube-OVN's databases bound to it while its controller dialed the host address, and the controller and CNI crash-looped
 - Read the nodes' allocatable KVM devices as resource quantities in the virtualization role: "1k" was parsed as 0 and failed the check on clusters that do offer KVM; a kubectl error during that wait is now reported as such
 - Move Kube-OVN's default subnet from the chart's 10.16.0.0/16 to 100.65.0.0/16, out of the 10.0.0.0/8 pool Cilium allocates pods from, and list the ranges to reserve in cloud-in-k8s (the in-use slice of that pool, the service CIDR, Kube-OVN's ranges, the node network)
 - Pass the ansible extra-vars of up and deploy-to-libvirt as arrays, replacing the eval in up: a value containing a space, a glob character or a $ was split, expanded or silently truncated on its way to ansible

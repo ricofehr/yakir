@@ -482,6 +482,22 @@ them afterwards needs a rebuild.
   inotify instances a user may hold go from the kernel's 128 to 8192
   (`k8s_inotify_max_user_instances`, in `/etc/sysctl.d/60-yakir-inotify.conf`, tag `inotify`):
   every container running as root shares one budget.
+- **The node registers `--host-ip`, never the ingress address**: the kubelet gets
+  `--node-ip` in `/etc/default/kubelet` (tag `kubelet-node-ip`; VM nodes get their own address
+  the same way), because the ingress address sits on the same interface and can come first at
+  boot. A node that registered another address before this setting keeps its host-network pods
+  on the old pod IP until they are recreated; for Kube-OVN, delete in this order the pods of
+  `ovn-central`, `ovs-ovn`, `kube-ovn-controller`, `kube-ovn-monitor`, `kube-ovn-cni` and
+  `kube-ovn-pinger` (`kubectl -n kube-system delete pod -l app=ovn-central`, …), waiting for each
+  to be Ready. If Kube-OVN was installed while the node had the wrong address, its chart baked
+  that address into the controller's database address: run
+  `helm -n kube-system upgrade kube-ovn <chart> --version <installed version> --reuse-values` first. The kubelet then files a serving certificate request for the new address, which
+  nothing approves after the install. A serving certificate is trusted cluster-wide, so approve
+  only a request whose signer is `kubernetes.io/kubelet-serving`, whose requestor is
+  `system:node:<node>` and whose names, once decoded
+  (`kubectl get csr <name> -o jsonpath='{.spec.request}' | base64 -d | openssl req -noout -text`),
+  are exactly the node's host name and host address; `kubectl certificate deny` every other one,
+  including the stale requests for the old address.
 - Container images live on the root filesystem (`/var/lib/containers`); the kubelet's
   `nodefs`/`imagefs` eviction thresholds protect the host.
 - With `--cloud-in-k8s`, Kube-OVN loads Open vSwitch and adds `ovn0` and iptables rules on the
