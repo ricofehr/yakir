@@ -1,8 +1,10 @@
 ---
 # Refuses a feat, fix or breaking PR that adds no release note bullet to
-# CHANGELOG/unreleased.md (spec: release-management). Read-only token, no
+# CHANGELOG/unreleased.md (spec: release-on-merge). Read-only token, no
 # secret. The bump rule comes from the base branch's release.sh, so a PR cannot
 # change the rule that judges it; the diff comes from the PR files API.
+#
+# Verbatim copy of ~/.claude/.github/workflows/release-notes.yml: never edit a copy.
 name: release-notes
 
 on:

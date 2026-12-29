@@ -1466,6 +1466,9 @@ the next one (or by *Re-run*).
 Past releases: one `CHANGELOG/CHANGELOG-X.Y.md` per minor, newest first, and the
 [GitHub releases](../../releases). `.github/scripts/release.sh` holds the rules
 (`bump`, `next`, `notes`, `fold`, `section`) and `.github/scripts/release-test.sh` tests them.
+The four release files are verbatim copies of a shared source kept with the maintainer's agent
+settings: don't edit them here. The release title comes from the repository variable
+`RELEASE_NAME` (`Yakir`).
 
 ## TODO
 
