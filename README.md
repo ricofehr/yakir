@@ -292,7 +292,7 @@ them afterwards needs a rebuild.
   unit for.
 - **No high availability**: upgrades and host reboots take the whole cluster down.
 - **One node carries every pod**: the kubelet's limit is raised to 250 (`k8s_max_pods`; its
-  default is 110), and charts whose pods may not share a node roll out without a surge. The
+  default is 110; tag `kubelet-limits`, which also sets the per-pod PID limit), and charts whose pods may not share a node roll out without a surge. The
   inotify instances a user may hold go from the kernel's 128 to 8192
   (`k8s_inotify_max_user_instances`, in `/etc/sysctl.d/60-yakir-inotify.conf`, tag `inotify`):
   every container running as root shares one budget.
@@ -699,9 +699,11 @@ With them, the role creates:
   requested, 16Gi of memory limits, 20Gi of ephemeral storage requested and 40Gi as limits,
   32 Secrets, no PVC). The Secret cap keeps a workflow from filling etcd, which stops every
   write in the cluster. The project denies both kinds to the ai-factory repository.
-- **Not set here: a PID limit.** Nothing in yakir sets the kubelet's `podPidsLimit`, so a
-  fork bomb in a job pod can exhaust the host's process table. Set one before public
-  repositories run their workflows on these runners.
+- **A PID limit per pod**: the kubelet's `podPidsLimit` is `k8s_pod_pids_limit` (4096 by
+  default, tag `kubelet-limits`), so a fork bomb in a job pod fails at its own limit instead of
+  exhausting the host's process table. The kubelet applies it when it creates a pod: pods
+  already running when the limit is first set keep none until they are recreated, so restart
+  them then (`buildkitd` in `ai-build` first, which runs every build's steps).
 
 Apply it with `--ansible-tags gitops` **before** the ai-factory change deploying the runners is
 merged: the other way round, its Applications are refused by the project and the scale sets wait

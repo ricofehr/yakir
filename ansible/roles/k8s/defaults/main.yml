@@ -37,6 +37,14 @@ k8s_eviction_hard:
 # review deployments run. Cilium hands each node a /24 of the pod CIDR (the cni
 # role's pool mask), which holds this many.
 k8s_max_pods: 250
+# A pod may hold this many processes and threads, so a fork bomb in one (a CI
+# job of a public repository, for instance) cannot fill the node's process
+# table. The busiest pod uses ~130 and the whole node ~3000.
+k8s_pod_pids_limit: 4096
+# What kubelet_limits.yml writes into a running node's kubelet configuration.
+k8s_kubelet_limits:
+  maxPods: "{{ k8s_max_pods | int }}"
+  podPidsLimit: "{{ k8s_pod_pids_limit | int }}"
 # kube-proxy nodePortAddresses. HAProxy reaches the ingress NodePorts on the
 # loopback, and they answer nowhere else: on the host's addresses kube-proxy
 # would forward them to Traefik ahead of ufw, past the networks
