@@ -1,0 +1,13 @@
+---
+
+- name: Add the Helm repository signing key
+  ansible.builtin.include_role:
+    name: base
+    tasks_from: apt_keyring
+  vars:
+    base_apt_keyring_name: Helm
+    base_apt_keyring_url: "{{ helm_apt_key_url }}"
+    base_apt_keyring_path: "{{ helm_apt_keyring_path }}"
+    base_apt_keyring_fingerprint: "{{ helm_apt_key_fingerprint }}"
+
+...

@@ -1,21 +1,7 @@
 ---
 
-- name: Ensure apt keyring folder exists
-  become: true
-  ansible.builtin.file:
-    state: directory
-    path: "/etc/apt/keyrings"
-    mode: '0755'
-
 - name: Add the Kubernetes repository signing key
-  ansible.builtin.include_role:
-    name: base
-    tasks_from: apt_keyring
-  vars:
-    base_apt_keyring_name: Kubernetes
-    base_apt_keyring_url: "https://pkgs.k8s.io/core:/stable:/v{{ k8s_kubernetes_version }}/deb/Release.key"
-    base_apt_keyring_path: "{{ k8s_apt_keyring_path }}"
-    base_apt_keyring_fingerprint: "{{ k8s_signing_key_fingerprint }}"
+  ansible.builtin.import_tasks: apt_keyring.yml
 
 - name: Remove the armored key an earlier run downloaded beside the Kubernetes keyring
   become: true

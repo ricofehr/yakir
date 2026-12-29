@@ -1,0 +1,44 @@
+---
+
+# br_netfilter provides the net.bridge sysctls the k8s role writes into
+# /etc/sysctl.conf. Loaded by hand only, it is gone after a reboot, and every
+# sysctl task that reloads that file (base, linux_hardening, crio) then fails
+# before the roles that load it run. Loaded here, before any of them, and at
+# every boot from /etc/modules-load.d.
+- name: Load br_netfilter now and at every boot, before any sysctl reload
+  become: true
+  community.general.modprobe:
+    name: br_netfilter
+    state: present
+    persistent: present
+
+# apt refuses to update its cache while any repository it reads has an expired
+# signature, and base and crio update it before the k8s role would refresh its
+# keyring. Upstream extends a key's expiry without changing its fingerprint:
+# rebuilding every keyring first lets a replay heal that on its own. A keyring
+# no repository line names yet (fresh host) is inert.
+# The keyring steps run gpg, which base installs only later. No cache update:
+# that is exactly what an expired repository key would break.
+- name: Install gnupg for the keyring checks, without updating the apt cache
+  become: true
+  ansible.builtin.apt:
+    name: gnupg
+    state: present
+
+- name: Refresh the cri-o keyring before the first apt update
+  ansible.builtin.include_role:
+    name: crio
+    tasks_from: apt_keyring
+
+- name: Refresh the Kubernetes keyring before the first apt update
+  ansible.builtin.include_role:
+    name: k8s
+    tasks_from: apt_keyring
+
+- name: Refresh the Helm keyring before the first apt update
+  ansible.builtin.include_role:
+    name: helm
+    tasks_from: apt_keyring
+  when: inventory_hostname in groups[global_managers_group_name]
+
+...
