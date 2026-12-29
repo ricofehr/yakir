@@ -4,12 +4,10 @@ logcollect_namespace: "kube-logcollect"
 logcollect_grafana_namespace: "{{ monitoring_namespace }}"
 logcollect_grafana_datasource_label: "{{ monitoring_grafana_datasource_label }}"
 
-logcollect_persistence_disk: "{{ global_persistence_disk }}"
 logcollect_loki_storage_class: "{{ global_storage_class }}"
 
 logcollect_fluentbit_version: "{{ global_fluentbit_version }}"
 logcollect_loki_version: "{{ global_loki_version }}"
-logcollect_tracing_enabled: "{{ global_tracing_enabled }}"
 logcollect_otlp_grpc_endpoint: "{{ global_otlp_grpc_endpoint }}"
 
 ...

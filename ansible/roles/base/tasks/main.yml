@@ -17,8 +17,4 @@
 - name: Install common packages
   ansible.builtin.import_tasks: packages.yml
 
-- name: Set user properties
-  ansible.builtin.import_tasks: user.yml
-  when: not base_shared_host | bool
-
 ...

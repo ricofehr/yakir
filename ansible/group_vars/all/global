@@ -19,8 +19,6 @@ global_bench_version: "0.15.0"
 global_bench_cis_version: "1.12"
 global_fluentbit_version: "0.56.0"
 global_loki_version: "7.3.0"
-global_rook_version: "1.19.2"
-global_ceph_version: "v20.2.0"
 global_prometheus_version: "28.13.0"
 global_grafana_version: "10.5.15"
 global_reloader_version: "2.2.18"
@@ -56,27 +54,12 @@ global_cert_issuer: "{{ global_cert_manager_selfsigned_issuer }}"
 
 # other global settings
 global_domain: k8s.local
-global_persistence_disk: "{{ sizing_persistence_disk }}"
-global_storage_class: "{{ 'local-path' if global_baremetal | bool else 'rook-ceph-block' }}"
-global_k8s_managers: "{{ sizing_k8s_managers }}"
-global_k8s_nodes: "{{ sizing_k8s_nodes }}"
-global_cluster_sizing: "{{ sizing_cluster_sizing }}"
+global_storage_class: "local-path"
 
-global_man01_hostname: "{{ global_k8s_managers[0]['name'] }}"
-global_man01_ip: "{{ global_k8s_managers[0]['ip'] }}"
-
-# tracing: one switch for the tracing role and every component that sends it
-# telemetry. Only the large sizing runs logcollect, which the trace pipeline
-# ships logs to, so tracing follows the same gate.
-global_tracing_enabled: "{{ global_cluster_sizing == 'large' }}"
 global_tracing_namespace: "kube-tracing"
 global_otlp_grpc_endpoint: "otel-collector.{{ global_tracing_namespace }}.svc.cluster.local:4317"
 
-# Bare metal: one switch, passed by deploy-to-baremetal, for a single all-in-one
-# node installed straight on a shared Ubuntu host. Every difference from the VM
-# paths is derived from it in group_vars; roles only see their own variables.
-global_baremetal: false
-# Where local-path keeps volumes on bare metal. It must be a mountpoint.
+# Where local-path keeps volumes. It must be a mountpoint.
 global_local_path_dir: "/opt/k8s-pvs"
 
 # cloud-in-k8s prerequisites: one switch for everything that platform needs from
@@ -87,9 +70,9 @@ global_local_path_dir: "/opt/k8s-pvs"
 global_cloud_in_k8s_enabled: false
 
 # GPUs as DRA devices: AMD's DRA driver, the gpu.amd.com DeviceClass and
-# node_exporter's drm collector. Set by deploy-to-baremetal --gpu, the only
-# path whose node has GPUs. Off by default; once on for a cluster, keep it on
-# for every later run (turning it off uninstalls nothing, see the README).
+# node_exporter's drm collector. Set by deploy-to-baremetal --gpu. Off by
+# default; once on for a cluster, keep it on for every later run (turning it
+# off uninstalls nothing, see the README).
 global_gpu_enabled: false
 
 ...

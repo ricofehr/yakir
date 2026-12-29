@@ -3,21 +3,14 @@
 
 # Yakir - Yet Another Kubernetes Installation Repository
 
-A base k8s install on Ubuntu distribution (Tested on Noble).
+A base Kubernetes install, with kubeadm, straight on existing Ubuntu hosts (tested on
+Noble and later): no VM, nothing provisioned (see [Bare-metal deployment](#bare-metal-deployment)).
 
-Can be deployed on local with Vagrant (Bento/Ubuntu boxes)
-- 3 different sizings
-  - small: 1 Managers and 1 Worker (for a Vagrant deployment, fit to 8Go RAM Laptop with 2 cpu cores)
-  - medium : 3 Managers and 3 Workers (for a Vagrant deployment, fit to 16Go RAM Laptop with 4 cpu cores)
-  - large : 3 Managers and 5 Workers (for a Vagrant deployment, fit to 32Go RAM Laptop with 6 cpu cores)
-
-Can be deployed on KVM hypervisor with Terraform
-- Need a dhcp serveur configured with 8 VMs MAC/IP associations : 3 managers and 5 nodes
-- Use of 36 vcpus (fit to ~10 real cpu cores), 64Go RAM, and 1To of disk
-
-Can be deployed straight on an Ubuntu host, as one all-in-one node (see [Bare-metal deployment](#bare-metal-deployment))
-- No VM: the whole host's CPU and RAM go to the cluster and the services already on the host
-- Needs a second address on the host's network and a dedicated filesystem for volumes
+- The hosts keep their identity, their accounts and the services they already run; the
+  cluster takes what they leave.
+- Needs a second address on the host's network and a dedicated filesystem for volumes.
+- The Vagrant and Terraform/libvirt VM paths were removed in v2.0.0: v1.24.0 is the last
+  release that carries them.
 
 ## Repository structure
 
@@ -27,45 +20,36 @@ yakir/
     +---group_vars/         An Higher variables scope, which overrides defaults/main.yml roles definition
         +---all/
             +---global      Includes all global and transversal variables of the deployment
-    +---sizing_vars/        Variables about deployment scope on VMs list - depending about small, medium, larger targeted form factor
+            +---topology    The cluster's managers and workers, read from the inventory groups
     +---collections/        Folder where collections are downloaded from ansible-galaxy command
-    +---inventories/        Inventory files, scoped about small, medium, larger targeted form factor
     +---roles/              Ansible roles folder
-        +---baremetal_host  Bare metal only: checks the shared host, adds the ingress address, opens ufw for the cluster, raises the host slices' CPU weight
+        +---baremetal_host  Checks the shared host, adds the ingress address, opens ufw for the cluster, raises the host slices' CPU weight
         +---backup          Deploy velero chart helm, install velero cli command on manager1, and configure a daily backup which post on external S3 bucket
-        +---base            Prerequisites for the Linux OS : global attributes (locale, hostname, time, swap usage, ...), user management, system packages
+        +---base            Prerequisites for the Linux OS : locale, swap usage, system packages
         +---bench           Launch, display, and save a kube-bench analysis
         +---cert_manager    Deploy certificate-manager helm chart and define Issuers for both letsencrypt and autosigned type
         +---cni             Manage network plugins for Kubernetes : Flannel, Cilium, Calico
         +---crio            Manage container engine installation and the default AppArmor profile of containers
-        +---csi             Manage storage plugins for Kubernetes : Rook, or local-path on bare metal
+        +---csi             Deploy local-path, the default StorageClass
         +---gitops          Deploy Argo CD and the CloudNativePG operator, and register the ai-factory root application (skipped unless --gitops-repo is set)
-        +---haproxy         Install and configure haproxy on each manager nodes : expose https (port 443) of the cluster and route traffic to ingress controller
+        +---haproxy         Install and configure haproxy on the control plane : expose 80/443 on the ingress address and route traffic to the ingress controller
         +---helm            Install helm command and add global helm repositories
-        +---ingress         Deploy nginx ingress component on Kubernetes
-        +---internal_repos  Configure internal repositories on vms for pypi and apt mirroring requirements
+        +---ingress         Deploy the traefik ingress controller on Kubernetes
+        +---internal_repos  Configure internal repositories for pypi and apt mirroring requirements
         +---k8s             Install and configure a Kubernetes deployment with Kubeadm
-        +---keepalived      Install keepalived service on manager hosts for a no cloud deployment : ensure a failover IP for control-plane endpoint
-        +---linux_hardening Apply hardening rules for linux kernel, pam logins, and ssh
+        +---linux_hardening Apply hardening rules for linux kernel, pam logins, and ssh, all safe for a shared host
         +---logcollect      Deploy loki and fluentbit helm charts, and configure fluentbit to ship kubernetes logs to loki (browsed from the grafana deployed by the monitoring role)
         +---monitoring      Deploy prometheus and grafana helm charts, and import grafana dashboard for kubernetes metrics
         +---opa             Install Gatekeeper and define some open policy rules
         +---postinstall     Some validations and post-config topics after Kubernetes deployment
         +---reflector       Deploy emberstack reflector, which mirrors an annotated configmap or secret into the other namespaces that need it
         +---reloader        Deploy stakater reloader, which rolls the annotated workloads when a configmap or a secret they reference changes
-        +---tracing         Deploy tempo, the OpenTelemetry collector and operator, and link traces to the loki logs and prometheus metrics in grafana (large sizing only)
-    +---inventory           File created (symlink to targeted file on inventories folder) by the deployment script : used by ansible-playbook to scope the infra
-    +---sizing_vars.yml     File created (symlink to targeted file on sizing_vars folder) by the deployment script : used by ansible-playbook to scope the infra metadata
-    +---requirements.yml    Collections dependencies, to install in collections folder (ansible-galaxy command is executed by deployment scripts on the root folder)
-+--tf/                      Terraform folder which contains HCL provisioning tasks
-    +---libvirt/            HCL instructions for provisioning VMs and resources on KVM as prerequisites for k8s installation
-+--vagrantfiles/            Deployment flavors vagrantfile for small, medium, large scopes
-deploy-lib.sh               Address checks shared by the deploy scripts
-deploy-to-baremetal         Script for installation on an existing Ubuntu host, as one all-in-one node (See options below on this page)
-deploy-to-libvirt           Script for installation on a lived KVM with Terraform (See options below on this page)
+        +---tracing         Deploy tempo, the OpenTelemetry collector and operator, and link traces to the loki logs and prometheus metrics in grafana
+    +---baremetalinventory  File created by the deployment script : used by ansible-playbook to scope the infra
+    +---requirements.yml    Collections dependencies, to install in collections folder (ansible-galaxy command is executed by the deployment script)
+deploy-lib.sh               Address checks of deploy-to-baremetal
+deploy-to-baremetal         Script for installation on an existing Ubuntu host (See options below on this page)
 requirements.txt            Python requirements for ansible installation
-up                          Script for local installation with Vagrant (See options below on this page)
-Vagrantfile                 File created (symlink to targeted file on vagrantfiles folder) by the deployment script : used by Vagrant to scope the VMs provisioning
 ```
 
 ## Components
@@ -78,17 +62,16 @@ Vagrantfile                 File created (symlink to targeted file on vagrantfil
 | Calico | v3.31.4 | CNI Plugin (set this one with "-c calico") |
 | Flannel | v0.28.1 | CNI Plugin (set this one with "-c flannel") |
 | Getekeeper | v3.21.1 | Apply OpenPolicyAgent rules |
-| Rook | v1.19.2 | Distributed Storage with Ceph, CSI plugin for the Kubernetes installation |
-| Ceph | v20.2.0 | Distributed Storage |
+| local-path | v0.0.38 | Default StorageClass: volumes as directories of a dedicated filesystem of the node |
 | Cert Manager | v1.19.4 | Generate SSL certs for ingress object with auto-signed CA or lets-encrypt (set with bash parameter) |
 | Ingress Controller | v3.6.7 | Traefik Ingress Controller |
 | Fluentbit | v4.2.3 | Cluster Log collector service |
 | Loki | v3.6.11 | Cluster Log storage, queried from Grafana (no dedicated UI) |
 | Prometheus | v3.10.0 | Cluster Monitoring metrics storage |
 | Grafana | v12.3.1 | Cluster Monitoring metrics visualization |
-| Tempo | v3.1.1 | Cluster trace storage, queried from Grafana (large sizing only) |
-| OpenTelemetry Collector | v0.163.2 | Cluster OTLP endpoint routing traces, metrics and logs to Tempo, Prometheus and Loki (large sizing only) |
-| OpenTelemetry Operator | v0.162.0 | Auto-instrumentation of the pods that opt in through an Instrumentation resource (large sizing only) |
+| Tempo | v3.1.1 | Cluster trace storage, queried from Grafana |
+| OpenTelemetry Collector | v0.163.2 | Cluster OTLP endpoint routing traces, metrics and logs to Tempo, Prometheus and Loki |
+| OpenTelemetry Operator | v0.162.0 | Auto-instrumentation of the pods that opt in through an Instrumentation resource |
 | Velero | v1.18.0 | Cluster Backup service, set a complete daily backup on external S3 service |
 | Kube-bench | v0.15.0 | Install kube-bench on first manager node, and launch analysis (with result output) on each playbook execution |
 | Reloader | v1.4.22 | Restart the annotated workloads when a ConfigMap or a Secret they reference changes |
@@ -99,221 +82,7 @@ Vagrantfile                 File created (symlink to targeted file on vagrantfil
 | Multus | v4.3.2 | CNI meta-plugin attaching pods to those networks (deployed only with --cloud-in-k8s) |
 | CDI | v1.67.0 | Imports disk images into persistent volumes (deployed only with --cloud-in-k8s) |
 | KubeVirt | v1.10.0 | Runs virtual machines on the workers (deployed only with --cloud-in-k8s) |
-| AMD GPU DRA driver | v1.1.0 | Publishes the node's AMD GPUs as DRA devices of the gpu.amd.com DeviceClass (bare metal, deployed only with --gpu) |
-
-## Vagrant deployment
-
-3 providers are defined in Vagrantfiles (using bento boxes)
-- virtualbox / libvirt : targeted for x86 systems (amd64 Ubuntu vagrant box)
-- parallels : targeted for apple silicon systems (arm64 Ubuntu vagrant box)
-
-## Ansible install
-
-Runned during up and deploy-to-libvirt scripts
-```bash
-python3 -mvenv venv
-source venv/bin/activate
-pip3 install -r requirements.txt
-```
-
-### Run
-
-```bash
-./up
-```
-
-Once setup done, get ui endpoints and secrets for ui credentials
-```bash
-kubectl get ingress -A
-kubectl get secrets -A
-```
-
-### Options
-
-```
-Usage: ./up [options]
--h                                this is some help text.
--d                                destroy all previously provisioned vms
--c xxxx                           CNI plugin, choices are weave, flannel, calico (default), cilium
--p xxxx                           vagrant provider, default is virtualbox
--s xxxx                           sizing deployment, default is small
-                                  - small : 1 manager and 1 nodes, host with 8Go ram / 2 cores
-                                  - medium : 3 managers and 2 nodes host with 16Go ram / 4 cores
-                                  - large : 3 managers and 5 nodes, host with 24Go ram / 6 cores
--t xxxx                           ansible tag, default is none
---keepalived-password xxxx        keepalived password, default is randomly generated
---kube-domain xxxx                global kubernetes domain, default is k8s.local
---container-registry-mirror xxxx  container private mirror registry
---apt-repository-mirror xxxx      mirror repository URL for apt packages
---pypi-repository-mirror xxxx     mirror repository URL for pypi packages
---cert-issuer-type xxxx           Issuer for managing SSL certs, choices are my-ca-issuer (default), letsencrypt-staging, letsencrypt-prod
---backup-server xxxx              External S3 Server (MinIO / AWS S3) URL
---backup-access-key xxxx          S3 Access Key Id
---backup-access-secret xxxx       S3 Access Key Secret
---backup-region xxxx              S3 Bucket Region, default is minio
---gitops-repo xxxx                ai-factory git repository url; enables the gitops role when set
---gitops-branch xxxx              ai-factory git branch, default is main
---gitops-ssh-key xxxx             private deploy key for the ai-factory repository
---llama-api-key xxxx              api key of the llama-server backing the LLM gateway
---github-token xxxx               GitHub personal access token for the MCP gateway and context graph
-```
-
-For example, an install on apple silicon with local repository, custom domain, flannel CNI, and medium sizing
-```bash
-./up -d -c flannel \
-  -p parallels \
-  -s medium \
-  --keepalived-password UdTelzAu \
-  --kube-domain k8s.mydomain.io \
-  --container-registry-mirror registry.mydomain.io \
-  --apt-repository-mirror https://nexus.mydomain.io/repository/noble \
-  --pypi-repository-mirror https://nexus.mydomain.io/repository/pypi-all
-```
-
-## Kvm deployment (amd64 arch only)
-
-At first, copy the terraform default vars file, so we can change it to match our infra and network
-```bash
-cp tf/libvirt/terraform.tfvars.dist tf/libvirt/terraform.tfvars
-```
-
-Worker root disks hold every container image the cluster pulls. The base install alone
-caches ~8Go per worker, so the default was raised from 15Go to 40Go — at 15Go the nodes hit
-`DiskPressure` and start evicting pods with "no space left on device" as soon as anything
-substantial is deployed on top. The disks are thin-provisioned, so the larger size costs
-nothing until it is used.
-
-Form factor is fixed at 8 nodes (3 managers, and 5 workers), but could be changed easily with edit this files
-- deploy-to-libvirt : changes vms ips and count
-- tf/libvirt/terraform.tfvars : changes vms list
-
-Without change (keeping the terraform.tfvars.dist content), the deployment needs following resources
-- 8 VMs : 3 managers and 5 workers
-- use of 36 vcpus (fit to ~10 real cpu cores), 64Go RAM, and 1To of disk
-
-Edit tf/libvirt/terraform.tfvars file before deployment
-- Adapt CPU / RAM / DISK
-- Change yakir_domain variable to match your network domain
-- Change naming or MAC addresses to match your convention and guidelines
-
-
-Need some prerequisites
-- A libvirt and kvm installation on Linux System
-- A linux bridge on the KVM Host system, for example folowing an netplan configuration
-```
-network:
-  version: 2
-  renderer: networkd
-
-  ethernets:
-    eno1:
-      dhcp4: false
-      dhcp6: false
-
-  bridges:
-    bridge:
-      interfaces: [eno1]
-      parameters:
-        stp: true
-        forward-delay: 4
-      dhcp4: true
-      dhcp6: false
-```
-- A DHCP server with following lease list. The addresses below are documentation
-  examples (RFC 5737): reserve real ones on your LAN for these MACs, and pass them with
-  `--manager-ips`, `--node-ips` and `--failover-ip`.
-
-| VM HostName | MAC Address | IP Address |
-|-------------|-------------|------------|
-| k8s-man-01 | 42:34:00:e2:a1:11 | 192.0.2.210 |
-| k8s-man-02 | 42:34:00:a6:d5:21 | 192.0.2.211 |
-| k8s-man-03 | 42:34:00:4c:95:a1 | 192.0.2.212 |
-| k8s-wrk-01 | 42:34:00:84:5f:13 | 192.0.2.220 |
-| k8s-wrk-02 | 42:34:00:28:2d:2c | 192.0.2.221 |
-| k8s-wrk-03 | 42:34:00:31:97:53 | 192.0.2.222 |
-| k8s-wrk-04 | 42:34:00:04:3e:1d | 192.0.2.223 |
-| k8s-wrk-05 | 42:34:00:ba:48:c2 | 192.0.2.224 |
-
-- For use with public exposed IP
-  - defined a wildcard *.K8S_DOMAIN which is binding to the public IP
-  - add a nat PREROUTING rule to forward incoming public IP on port 80 and 443 connection to the private VIP IP (`--failover-ip`)
-  - allow port 443 and 80 on Firewall
-  - set the issuer for certificate-manager on "letsencrypt-prod"
-
-- The deployment reboots each VM once, early on, to apply the `net.ifnames=0`
-  kernel command line set by the `linux_hardening` role. Interfaces come back as
-  `eth*`, which is what `keepalived_eth` and the control-plane VIP are bound to.
-  The reboot is skipped on hosts already running that command line, so re-running
-  the deployment against a live cluster does not restart it.
-
-Use 'deploy-to-libvirt' script for launch deployment
-```
-Usage: ./deploy-to-libvirt [options]
--h                                this is some help text.
--c xxx                            CNI plugin, choices are cilium / calico / weave / flannel, default is flannel
---failover-ip xxxx                failover ip for managers nodes, default is 192.0.2.250
---manager-ips a,b,c               the three managers' addresses, default is 192.0.2.210-212
---node-ips a,b,c,d,e              the five workers' addresses, default is 192.0.2.220-224
---ansible-path xxxx               override ansible path
---keepalived-password xxxx        keepalived password, default is randomly generated
---kube-domain xxxx                global kubernetes domain, default is kubernetes.local
---container-registry-mirror xxxx  container private mirror registry
---apt-repository-mirror xxxx      mirror repository URL for apt packages
---pypi-repository-mirror xxxx     mirror repository URL for pypi packages
---cert-issuer-type xxxx           Issuer for managing SSL certs, choices are my-ca-issuer (default), letsencrypt-staging, letsencrypt-prod
---ssh-key-pub xxxx                public rsa key path, default is ~/.ssh/id_rsa.pub
---backup-server xxxx              External S3 Server (MinIO / AWS S3) URL
---backup-access-key xxxx          S3 Access Key Id
---backup-access-secret xxxx       S3 Access Key Secret
---backup-region xxxx              S3 Bucket Region, default is minio
---gitops-repo xxxx                ai-factory git repository url; enables the gitops role when set
---gitops-branch xxxx              ai-factory git branch, default is main
---gitops-ssh-key xxxx             private deploy key for the ai-factory repository
---llama-api-key xxxx              api key of the llama-server backing the LLM gateway
---github-token xxxx               GitHub personal access token for the MCP gateway and context graph
---github-runners-app-id xxxx      ID of the GitHub App the ai-factory runners register with; the three
-                                  --github-runners-app-* flags and --github-runners-repos enable the GitHub
-                                  runner prerequisites together
---github-runners-app-installation-id xxxx
-                                  ID of that App's installation
---github-runners-app-key-file xxxx
-                                  file holding that App's private key (.pem)
---github-runners-repos a,b        repositories with a runner scale set, each getting a job namespace ai-gh-jobs-<name>
---cloud-in-k8s                    install the cloud-in-k8s prerequisites (shared CNI directory, Kube-OVN, Multus, CDI, KubeVirt);
-                                  once given for a cluster, give it on every later run
---nat-external-cidr xxxx          network the NAT gateways take their external addresses from: the nodes' own network,
-                                  e.g. 192.0.2.0/24 (needs --cloud-in-k8s and the two flags below)
---nat-external-gateway xxxx       gateway of that network, e.g. 192.0.2.1
---nat-external-exclude-ips xxxx   addresses or first..last ranges of that network never given to a NAT gateway (comma separated):
-                                  everything in use on it, e.g. 192.0.2.1..192.0.2.199
---reserved-pod-range xxxx         the /16 of pod addresses the cloud-in-k8s platform keeps tenant subnets off, as given in
-                                  its compute.reservedRanges, e.g. 10.244.0.0/16 (needed by --cloud-in-k8s with -c cilium)
---no-pod-range-check              with --cloud-in-k8s -c cilium, skip that check instead, for nodes spanning several /16s
-                                  (reserve every one of them in the platform)
---ansible-tags xxxx               only run the ansible roles with these tags (comma separated), e.g. on a live cluster
-```
-
-Example
-```bash
-./deploy-to-libvirt -c flannel \
-      --cert-issuer-type letsencrypt-prod \
-      --container-registry-mirror registry.mydomain.io \
-      --apt-repository-mirror https://nexus.mydomain.io/repository/noble \
-      --pypi-repository-mirror https://nexus.mydomain.io/repository/pypi-all \
-      --kube-domain k8s.mydomain.io
-```
-
-Example with the [cloud-in-k8s prerequisites](#cloud-in-k8s-prerequisites) and an external
-network for its NAT gateways
-```bash
-./deploy-to-libvirt -c cilium \
-      --kube-domain k8s.mydomain.io \
-      --cloud-in-k8s \
-      --reserved-pod-range 10.244.0.0/16 \
-      --nat-external-cidr 192.0.2.0/24 \
-      --nat-external-gateway 192.0.2.1 \
-      --nat-external-exclude-ips 192.0.2.1..192.0.2.199
-```
+| AMD GPU DRA driver | v1.1.0 | Publishes the node's AMD GPUs as DRA devices of the gpu.amd.com DeviceClass (deployed only with --gpu) |
 
 ## Where pods get their addresses
 
@@ -358,29 +127,28 @@ kubectl -n kube-cilium get configmap cilium-config -o jsonpath='{.data.mtu}'
 `deploy-to-baremetal` installs the cluster straight on an existing Ubuntu host, as a single
 node that is control plane and worker at once. Nothing is provisioned: the host keeps its
 hostname, its accounts and the services it already runs, and the cluster takes what they
-leave. Compared to the 8-VM topology this saves eight guest kernels, eight copies of every
-per-node daemon, a three-member etcd and a Ceph cluster.
+leave. The topology comes from the inventory groups (`managers`, `nodes`); the script writes a
+single manager, which alone takes the ingress address, its firewall rules and HAProxy.
+Adding workers to the generated inventory comes later.
 
-What changes compared to the VM paths (one switch, `global_baremetal`, set by the script):
+What the install does on the host:
 
 - **Addresses**: a second address of the host's network, `--ingress-ip`, is added to
   `--ingress-interface`: live with `ip addr add`, and persistently as a `/32` in
   `/etc/netplan/60-yakir-ingress.yaml` (rendered with `netplan generate`; never `netplan
   apply` or a networkd reload, which may re-create or reconfigure the link and restart its
   DHCP client). It is the Kubernetes API endpoint and HAProxy's listen address for 80 and
-  443. The host's main address stays with the services already on it. No keepalived.
+  443. The host's main address stays with the services already on it.
   The ingress NodePorts answer on the loopback only, where HAProxy reaches them, so nothing
   gets past the firewall rules below through them.
 - **Storage**: [local-path](https://github.com/rancher/local-path-provisioner), the default
   StorageClass, keeps volumes as directories under `--local-path-dir` (default
   `/opt/k8s-pvs`), which must be a mounted filesystem; its root is made `root:root 0700`, as every volume
-  directory under it is world-writable. No Rook, no Ceph. Monitoring, logs and
-  traces use it too. With `--cloud-in-k8s`, CDI's StorageProfile is local-path's
+  directory under it is world-writable. Monitoring, logs and traces use it too. With `--cloud-in-k8s`, CDI's StorageProfile is local-path's
   (`ReadWriteOnce` Filesystem, volumes cloned by copy), so machines cannot live-migrate.
-- **Scheduling**: the control-plane node carries no `NoSchedule` taint; the taint is removed
-  again on every run.
-- **Sizing**: the `large` component set by default (`--sizing medium` or `small` apply the
-  same gates as the VM sizings).
+- **Scheduling**: on a cluster without workers the control-plane node carries no
+  `NoSchedule` taint; the taint is removed again on every run.
+- **Components**: monitoring, log collection and tracing are always deployed.
 - **CPU and memory**: the kubelet reserves 2 CPU and 8Gi for the host (`systemReserved`):
   the pods' cgroup is capped as a group at capacity minus that, and pods are evicted before
   the host's share is touched. Host processes are not capped. For CPU there is no cap, only
@@ -390,15 +158,17 @@ What changes compared to the VM paths (one switch, `global_baremetal`, set by th
 - **Host-safe roles**: `base` leaves the hostname, timezone, the login user's shell,
   password and sudoers, and the global SSH client configuration alone. `k8s` only adds the
   `control-plane` line to `/etc/hosts`, and backs up `~/.kube/config` before replacing it
-  with the cluster's admin kubeconfig. `linux_hardening` runs its `baremetal` profile: no
-  grub change, interface rename or reboot; SSH hardening as a drop-in
+  with the cluster's admin kubeconfig. `linux_hardening` changes no grub setting, interface
+  name or reboot; SSH hardening as a drop-in
   (`/etc/ssh/sshd_config.d/10-yakir.conf`) that keeps forwarding and the host's listen
   addresses, checked with `sshd -T` to refuse passwords and root logins (removed again if
   another file overrides it); IPv6 and its autoconfiguration stay on, `pid_max` stays the
   kernel's, and reverse-path filtering is loose. sudo and su are not restricted to a `wheel`
-  group (Ubuntu has none), and the host keeps its own password hashing. On every path, a
+  group (Ubuntu has none), and the host keeps its own password hashing. A
   PAM rule is written only where the host ships its module, under its own `YAKIR` marker.
-- **Still applied to the host**, as on the VMs: swap is turned off and its `/etc/fstab`
+  No `AllowUsers`, `Match` block, listen address or port is set, and the host's SSH firewall
+  rules are left alone: key logins that worked before keep working.
+- **Still applied to the host**: swap is turned off and its `/etc/fstab`
   lines removed (the kubelet needs it), and the `kubernetes` Python package is installed
   with pip into the SSH user's `~/.local`.
 - **Firewall**: when ufw is active, rules are added (never reset): pods
@@ -429,30 +199,69 @@ What changes compared to the VM paths (one switch, `global_baremetal`, set by th
 
 ### Options
 
-```bash
-./deploy-to-baremetal -h
+```
 Usage: ./deploy-to-baremetal [options]
+Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
+-h                                this is some help text.
 --host-ip xxxx                    the host's current address, reached over SSH, default is 192.0.2.10
---ingress-ip xxxx                 a second, free address of the same network, default is 192.0.2.250
+--ingress-ip xxxx                 a second, free address of the same network: Kubernetes API and HAProxy (80/443),
+                                  added to --ingress-interface, default is 192.0.2.250
 --ingress-interface xxxx          the host interface (netplan bridge or ethernet) taking the ingress address, default is br0
 --ingress-allow-cidrs a,b         networks allowed to reach the API when ufw is active, default is 192.0.2.0/24
 --local-path-dir xxxx             mounted filesystem holding the cluster's volumes (local-path), default is /opt/k8s-pvs
---sizing xxxx                     component set, choices are small / medium / large, default is large
 --ssh-user xxxx                   user Ansible connects as (sudo rights needed), default is $USER
 --ssh-key xxxx                    private key for that user, default is ssh's own choice
 --ask-become-pass                 prompt for the sudo password, when the user's sudo asks for one
+-c xxx                            CNI plugin, choices are flannel / calico / cilium, default is flannel
+--ansible-path xxxx               override ansible path
+--kube-domain xxxx                global kubernetes domain, default is kubernetes.local
+--container-registry-mirror xxxx  container private mirror registry
+--apt-repository-mirror xxxx      mirror repository URL for apt packages
+--pypi-repository-mirror xxxx     mirror repository URL for pypi packages
+--cert-issuer-type xxxx           Issuer for managing SSL certs, choices are my-ca-issuer (default), letsencrypt-staging, letsencrypt-prod
+--backup-server xxxx              External S3 Server (MinIO / AWS S3) URL
+--backup-access-key xxxx          S3 Access Key Id
+--backup-access-secret xxxx       S3 Access Key Secret
+--backup-region xxxx              S3 Bucket Region, default is minio
+--gitops-repo xxxx                ai-factory git repository url; enables the gitops role when set
+--gitops-branch xxxx              ai-factory git branch, default is main
+--gitops-ssh-key xxxx             private deploy key for the ai-factory repository
+--llama-api-key xxxx              api key of the llama-server backing the LLM gateway
+--github-token xxxx               GitHub personal access token for the MCP gateway and context graph
+--github-runners-app-id xxxx      ID of the GitHub App the ai-factory runners register with; the three
+                                  --github-runners-app-* flags and --github-runners-repos enable the GitHub
+                                  runner prerequisites together
+--github-runners-app-installation-id xxxx
+                                  ID of that App's installation
+--github-runners-app-key-file xxxx
+                                  file holding that App's private key (.pem)
+--github-runners-repos a,b        repositories with a runner scale set, each getting a job namespace ai-gh-jobs-<name>
+--factory-deployments-repo xxxx   the factory's deployments repository url (as Argo CD reads it, e.g. git@github.com:<owner>/<repo>.git);
+                                  with --factory-deployments-ssh-key, enables the factory-apps project
+--factory-deployments-ssh-key xxxx
+                                  private half of a read-only deploy key of that repository
+--factory-registry xxxx           host name of the registry the factory's builds push to: added to CoreDNS and
+                                  named on Argo CD's local cluster Secret (the nodes must already resolve it)
+--factory-registry-ip xxxx        the address that name resolves to, default is --host-ip
+--cloud-in-k8s                    install the cloud-in-k8s prerequisites (shared CNI directory, Kube-OVN, Multus, CDI, KubeVirt);
+                                  once given for a cluster, give it on every later run
+--nat-external-cidr xxxx          network the NAT gateways take their external addresses from: the host's own network,
+                                  e.g. 192.0.2.0/24 (needs --cloud-in-k8s and the two flags below)
+--nat-external-gateway xxxx       gateway of that network, e.g. 192.0.2.1
+--nat-external-exclude-ips xxxx   addresses or first..last ranges of that network never given to a NAT gateway (comma separated):
+                                  everything in use on it, e.g. 192.0.2.1..192.0.2.199
+--reserved-pod-range xxxx         the /16 of pod addresses the cloud-in-k8s platform keeps tenant subnets off, as given in
+                                  its compute.reservedRanges, e.g. 10.244.0.0/16 (needed by --cloud-in-k8s with -c cilium)
+--no-pod-range-check              with --cloud-in-k8s -c cilium, skip that check instead, for nodes spanning several /16s
+                                  (reserve every one of them in the platform)
 --gpu                             make the node's AMD GPUs allocatable through DRA (pinned AMD DRA driver, DeviceClass
                                   gpu.amd.com) and collect their metrics; once given for a cluster, give it on every later run
+--ansible-tags xxxx               only run the ansible roles with these tags (comma separated), e.g. on a live cluster
 ```
 
-`--gpu` exists on this path only (the VM paths have no GPU) and needs `--sizing medium` or `large`, which run the monitoring the GPU metrics go to. See [GPU devices (DRA)](#gpu-devices-dra).
-
-Every other option (`-c`, `--kube-domain`, the mirrors, `--cert-issuer-type`, `--backup-*`,
-`--gitops-*`, `--llama-api-key`, `--github-token`, the `--github-runners-*` flags, `--cloud-in-k8s`, the `--nat-external-*` flags,
-`--reserved-pod-range`, `--no-pod-range-check`,
-`--ansible-path`, `--ansible-tags`) means what it means for `deploy-to-libvirt`. The NAT
-network must contain the host and ingress addresses, and the NAT gateways attach through
-`--ingress-interface`.
+`--gpu` needs nothing else: the monitoring the GPU metrics go to is always deployed. See
+[GPU devices (DRA)](#gpu-devices-dra). The NAT network of `--nat-external-cidr` must contain
+the host and ingress addresses, and the NAT gateways attach through `--ingress-interface`.
 
 Example
 ```bash
@@ -465,7 +274,7 @@ Example
       --gitops-repo git@github.com:me/ai-factory.git --gitops-ssh-key ~/.ssh/ai-factory
 ```
 
-Replaying roles on the live node works as on the VM paths, with `--ansible-tags`. The
+Roles are replayed on the live node with `--ansible-tags`. The
 kubelet reservations and the NodePort addresses are read at `kubeadm init` only: changing
 them afterwards needs a rebuild.
 
@@ -488,8 +297,8 @@ them afterwards needs a rebuild.
   (`k8s_inotify_max_user_instances`, in `/etc/sysctl.d/60-yakir-inotify.conf`, tag `inotify`):
   every container running as root shares one budget.
 - **The node registers `--host-ip`, never the ingress address**: the kubelet gets
-  `--node-ip` in `/etc/default/kubelet` (tag `kubelet-node-ip`; VM nodes get their own address
-  the same way), because the ingress address sits on the same interface and can come first at
+  `--node-ip` in `/etc/default/kubelet` (tag `kubelet-node-ip`; every node registers its own
+  host address the same way), because the ingress address sits on the same interface and can come first at
   boot. A node that registered another address before this setting keeps its host-network pods
   on the old pod IP until they are recreated; for Kube-OVN, delete in this order the pods of
   `ovn-central`, `ovs-ovn`, `kube-ovn-controller`, `kube-ovn-monitor`, `kube-ovn-cni` and
@@ -508,42 +317,7 @@ them afterwards needs a rebuild.
 - With `--cloud-in-k8s`, Kube-OVN loads Open vSwitch and adds `ovn0` and iptables rules on the
   host itself. Removing it follows [Reverting](#reverting), then a reboot.
 
-### Moving off a libvirt cluster
-
-The cluster is rebuilt from scratch (yakir, then Argo CD from the GitOps repository) rather
-than restored with Velero: Velero would have to remap Rook StorageClasses and bucket claims
-that local-path cannot provide, and it would fight Argo CD. Only hand-seeded secrets need
-carrying over. On the KVM host:
-
-1. Export the hand-seeded Secret values worth keeping (tokens outside clients use, for
-   example) with `kubectl get secret -n <namespace> <name> -o yaml`, and store them outside
-   the repository.
-2. Destroy the VMs (`terraform destroy` in `tf/libvirt`), then purge the libvirt and QEMU
-   packages.
-3. If the VM images sat on a filesystem of their own (under libvirt's default
-   `/var/lib/libvirt` below), reuse it for the volumes: drop any mount dependency on it,
-   unmount it, point its `/etc/fstab` entry (same UUID) at the new mountpoint, mount it there,
-   empty it, and remove the old mountpoint directory. Otherwise mount another dedicated
-   filesystem at `--local-path-dir`.
-   ```bash
-   sudo umount /var/lib/libvirt
-   sudo install -d -m 0700 -o root -g root /opt/k8s-pvs   # hidden once mounted; 0700 if not
-   sudoedit /etc/fstab        # UUID=<same> /opt/k8s-pvs ext4 defaults,nofail 0 2
-   sudo systemctl daemon-reload && sudo mount /opt/k8s-pvs
-   sudo find /opt/k8s-pvs -mindepth 1 -delete   # the old VM images
-   sudo rmdir /var/lib/libvirt
-   ```
-4. Move the host's web server from every address to the host's own address (`listen
-   192.0.2.10:80;`, `listen 192.0.2.10:443 ssl;`), and reload it.
-5. Merge the GitOps repository's storage change first if it still pins Rook StorageClasses:
-   without it, those volumes stay `Pending`.
-6. Run `deploy-to-baremetal`, fetch `/etc/kubernetes/admin.conf` for remote `kubectl` and
-   replace `control-plane` with the ingress address in its `server:` line (the name only
-   resolves on the node; the API certificate carries both), then re-seed the exported
-   Secrets.
-7. Check: node `Ready` with no taint, `local-path` the default StorageClass, PVCs bound with
-   their data under `/opt/k8s-pvs`, ingress answering on the ingress address, and the host's
-   own services still up.
+### Resetting a failed run
 
 A failed run is reset with `kubeadm reset`, then removing `/etc/netplan/60-yakir-ingress.yaml`
 (`netplan generate`, then `ip addr del` of the ingress address), the two `50-yakir-cpu.conf`
@@ -556,14 +330,12 @@ Prerequisites
 - have a S3 instance reachable (MinIO or AWS S3)
 - generate access key credentials (ID and Secret) with the S3 instance
 - create a bucket named "velero"
-- provide server URL, credentials, and region (for MinIO, you can create a "minio" region) on up / deploy-to-libvirt commands (See parameters below on README)
+- provide server URL, credentials, and region (for MinIO, you can create a "minio" region) to `deploy-to-baremetal`
 
-Add parameters to enable a daily backup with Velero, for example (same backup parameters are availabe with deploy-to-libvirt command)
+Add parameters to enable a daily backup with Velero, for example
 ```bash
-./up -s large \
-  -c cilium \
+./deploy-to-baremetal -c cilium \
   --kube-domain k8s.local \
-  -p libvirt \
   --backup-server https://minio.local \
   --backup-access-key xxxxxxxxxxxxx \
   --backup-access-secret xxxxxxxxxxxxxxxxxxxxx \
@@ -598,8 +370,8 @@ the cluster instead, including the platform stack, run with
 
 The annotation gates what is *restarted*, not what is *read*: watching the whole
 cluster means the chart binds a ClusterRole granting the reloader service account
-`get`/`list`/`watch` on every ConfigMap and Secret of the cluster, the velero,
-rook-ceph and Argo CD credentials included. That is the cost of a cluster-wide
+`get`/`list`/`watch` on every ConfigMap and Secret of the cluster, the velero
+and Argo CD credentials included. That is the cost of a cluster-wide
 watcher - to narrow it, set `reloader.watchGlobally: false` and list the
 namespaces to watch in `reloader.namespaces`, which makes the chart create a
 namespace scoped Role in each one instead of the ClusterRole.
@@ -689,8 +461,7 @@ the chart's own default of excluding nothing.
 
 ## Tracing
 
-On the `large` sizing - the one that also runs Loki - the tracing role completes
-the observability stack with traces, in the `kube-tracing` namespace:
+The tracing role completes the observability stack with traces, in the `kube-tracing` namespace:
 
 - **OpenTelemetry Collector**, the one OTLP endpoint of the cluster, for every
   signal: `otel-collector.kube-tracing.svc.cluster.local:4317` (gRPC) and `:4318`
@@ -739,7 +510,7 @@ Bit sets, so it finds what a pod writes to stdout. Logs sent over OTLP carry
 `k8s_namespace_name` and `k8s_pod_name` instead; reach them from the trace id link
 on the log side, or query them in Explore.
 
-Prometheus accepts pushed metrics on this sizing (OTLP from the collector,
+Prometheus accepts pushed metrics (OTLP from the collector,
 remote-write from Tempo) and stores exemplars. Neither receiver authenticates, so
 both are open to the pods of the cluster only: `/api/v1/write` and `/api/v1/otlp`
 answer 403 on the public `exporter.<domain>` host.
@@ -751,12 +522,7 @@ always looked up by the collector from the sending pod's address, never taken fr
 sender - so a namespace filter added later can be trusted. Restrict who reaches
 `otel-collector` with a NetworkPolicy before running untrusted workloads.
 
-Medium and small clusters are left as they were. To turn tracing off on a large
-cluster, run with `-e global_tracing_enabled=false`: the other roles drop their
-tracing settings, but the `kube-tracing` namespace stays until removed by hand
-(`helm uninstall -n kube-tracing otel-collector tempo opentelemetry-operator`, then
-delete the namespace, the operator CRDs and the `tempo-datasource` ConfigMap in
-`kube-monitoring`).
+Tracing is always deployed, together with monitoring and log collection.
 
 ## GitOps and the AI factory
 
@@ -765,14 +531,14 @@ lives in a separate `ai-factory` repository that Argo CD reconciles, so factory 
 ship with a `git push` instead of another playbook run against a live cluster.
 
 The `gitops` role is the seam. It is **skipped entirely** unless `--gitops-repo` is set, so
-a plain `./up` or `./deploy-to-libvirt` behaves exactly as before. When it is set the role:
+a plain `./deploy-to-baremetal` behaves exactly as before. When it is set the role:
 
 - deploys Argo CD (ingress on `gitops.K8S_DOMAIN`) and the CloudNativePG operator,
 - stores the credentials the Argo CD applications cannot generate for themselves,
 - registers a root application pointing at the `apps/` folder of the ai-factory repository.
 
 ```bash
-./deploy-to-libvirt -c cilium \
+./deploy-to-baremetal -c cilium \
   --kube-domain k8s.mydomain.io \
   --gitops-repo git@github.com:ricofehr/ai-factory.git \
   --gitops-ssh-key ~/.ssh/ai_factory_deploy \
@@ -1022,15 +788,11 @@ and bindings, the `ai-build` namespace, and on every node the `buildkitd` profil
 
 ### Applying to a live cluster
 
-`--ansible-tags` runs only the roles and tasks carrying those tags. The `kubectl proxy`
-on the managers listens on the loopback only (reach it with
-`ssh -L 8001:127.0.0.1:8001 <manager>`): it serves the API with the admin kubeconfig and no
-authentication of its own. Its tasks carry the `kubeproxy` tag. Terraform still runs, and finds
-nothing to change on an unchanged cluster. For instance, after a change to the factory's
-prerequisites:
+`--ansible-tags` runs only the roles and tasks carrying those tags. For instance, after a
+change to the factory's prerequisites:
 
 ```bash
-./deploy-to-libvirt … --ansible-tags gitops,csi,ingress,haproxy,monitoring
+./deploy-to-baremetal … --ansible-tags gitops,csi,ingress,haproxy,monitoring
 ```
 
 Argo CD polls the ai-factory repository every 60 seconds, so a merge there lands within
@@ -1132,8 +894,8 @@ What to know before turning it on:
     expose node pod ranges. After a change to these checks,
     `ansible/roles/cni/tests/pod-pool/run.sh` runs them off-cluster against the mocked
     cluster states of its `cases.yml`.
-- **OVN's central databases run on the managers** (labelled `kube-ovn/role=master`), one
-  replica each, with the chart's default requests. Size the managers for it.
+- **OVN's central databases run on the control plane** (labelled `kube-ovn/role=master`), one
+  replica per manager, with the chart's default requests.
 - **Multus is on the path of every new pod.** While its daemon is down on a node, pods
   scheduled there wait. Its memory limit is raised from the upstream 50Mi to 512Mi for that
   reason.
@@ -1149,40 +911,20 @@ What to know before turning it on:
   turns isolation off and restarts the Multus daemons, at the next `multus` run. After a
   change to the policy, `ansible/roles/multus/tests/networks-policy/run.sh` (needs `go`)
   evaluates it off-cluster against the pods of its `cases.yaml`.
-- **Virtual machines need hardware virtualisation on the workers** (`/dev/kvm`; nested
-  virtualisation when the workers are virtual machines themselves: the libvirt path passes
-  the host CPU through, and the hypervisor's KVM module must have nesting enabled). The role
+- **Virtual machines need hardware virtualisation on the workers** (`/dev/kvm`). The role
   does not fall back to emulation: it fails when no node offers `devices.kubevirt.io/kvm`.
-- **No volume snapshots.** The cluster has no VolumeSnapshot CRDs. CDI clones volumes through
-  the Ceph CSI driver anyway (`csi-clone`, see below, which needs no snapshot; by copy on
-  bare metal), and its import crons store their sources as volumes rather than snapshots.
-- **CDI is told how to provision on the block StorageClass.** CDI knows a provisioner only by
-  its name, and its built-in table names upstream Rook's (`rook-ceph.rbd.csi.ceph.com`), not
-  the one named after this cluster's Rook namespace. Without help, the StorageClass's
-  StorageProfile stays empty and every disk image import fails with "no accessMode specified".
-  The `virtualization` step therefore sets the StorageProfile of `virtualization_storage_class`
-  (the default StorageClass) to CDI's own entry for Rook RBD:
-  - `ReadWriteMany` Block first, so machines can live-migrate, then `ReadWriteOnce` Block and
-    Filesystem;
-  - clone strategy `csi-clone`;
-  - import-cron format `pvc`, since there are no snapshots.
-
-  On bare metal the default StorageClass is local-path, and the profile is CDI's own entry
-  for it instead (`virtualization_local_path_storage_profile`): `ReadWriteOnce` Filesystem,
-  clone strategy `copy`, import-cron format `pvc`. Machines cannot live-migrate there.
+- **No volume snapshots.** The cluster has no VolumeSnapshot CRDs. CDI clones volumes by
+  copy (see below), and its import crons store their sources as volumes rather than snapshots.
+- **CDI is told how to provision on local-path.** The `virtualization` step sets the
+  StorageProfile of `virtualization_storage_class` (the default StorageClass, local-path) to
+  CDI's own entry for it, `virtualization_storage_profile`: `ReadWriteOnce` Filesystem, clone
+  strategy `copy`, import-cron format `pvc`, since there are no snapshots. Machines cannot
+  live-migrate, and a disk is attached on the node that holds it only.
 
   The step owns the keys of `virtualization_storage_profile`: a hand edit of one lasts until
   the next run (other keys of the spec are left alone). For another backend, set
-  `virtualization_storage_profile` in `group_vars/leader/virtualization`, which picks between
-  the two. The step fails when CDI does not list the sets in the profile's status, since
-  imports would then fail.
-
-  **Shared volumes.** On the VM paths, disks CDI creates are therefore `ReadWriteMany` Block, and nothing in
-  the storage stack stops two writers: the RBD images have no exclusive lock, and Ceph CSI
-  attaches them on several nodes at once. Only KubeVirt's live migration hands a disk over
-  in order. Anything that can create pods or machines in a disk's namespace can attach it
-  a second time and corrupt it; whatever attaches disks to machines (the cloud-in-k8s
-  controller) must refuse to attach one disk read-write to two of them.
+  `virtualization_storage_profile` in `group_vars/leader/virtualization`. The step fails when
+  CDI does not list the sets in the profile's status, since imports would then fail.
 - The Kube-OVN chart archive and the Multus, CDI and KubeVirt manifests are fetched at
   deploy time, each used only when it matches a checksum pinned in its role. The images
   they name are pinned by tag, as upstream publishes them.
@@ -1211,7 +953,7 @@ or none (without them no external network is created):
 ```
 
 The gateways attach through macvlan on the nodes' interface, so each one shows a MAC address
-of its own on that network. A plain Linux bridge on the hypervisor lets them through; a
+of its own on that network. A plain Linux bridge on the host lets them through; a
 switch or a virtual network that filters MAC addresses per port silently drops their traffic.
 The resulting NetworkAttachmentDefinition and Subnet are both named
 `ovn-vpc-external-network`, the value to give the chart as `networkBackend.externalSubnet`.
@@ -1225,7 +967,7 @@ reserved in the platform, `10.0.0.0/16` on a cluster built before the pool was p
 if you use them, the `--nat-external-*` flags:
 
 ```bash
-./deploy-to-libvirt … --cloud-in-k8s --reserved-pod-range <reserved /16> --ansible-tags cni
+./deploy-to-baremetal … --cloud-in-k8s --reserved-pod-range <reserved /16> --ansible-tags cni
 ```
 
 The check used after each step, a throwaway pod that must get an address from the primary
@@ -1428,12 +1170,12 @@ Antigravity (`agy`), with no configuration needed in your home directory:
 | `.claude/` | Claude Code agents, settings, lint hooks, helper scripts, and links to the shared skills. |
 | `.opencode/` | The agents for opencode. |
 | `openspec/` | Specs and in-flight changes. |
-| `.github/workflows/` | `ansible-lint` (job `build`), `lint` (shellcheck, the release script test, terraform fmt, tflint), `openspec-archive` (archives merged changes), `release` (releases merged PRs) and `release-notes` (checks a PR's notes). |
-| `.github/dependabot.yml` | Weekly updates for GitHub Actions, pip, Terraform and the Go test module. |
+| `.github/workflows/` | `ansible-lint` (job `build`), `lint` (shellcheck and the release script test), `openspec-archive` (archives merged changes), `release` (releases merged PRs) and `release-notes` (checks a PR's notes). |
+| `.github/dependabot.yml` | Weekly updates for GitHub Actions, pip and the Go test module. |
 
 Start a task with `/new-task <what you want>` (Claude Code) or by asking the agent to run the
 `new-task` skill. Prerequisites: `git`, `gh` (authenticated), the `openspec` CLI, and the lint
-tools of the files you touch (`ansible-lint` from the `venv`, `shellcheck`, `terraform`, `tflint`).
+tools of the files you touch (`ansible-lint` from the `venv`, `shellcheck`).
 
 The `openspec-archive` workflow needs the `OPENSPEC_ARCHIVE_TOKEN` repository secret: a
 fine-grained token with *Contents* and *Pull requests* read/write on this repository, stored

@@ -5,6 +5,7 @@
 
 - name: Add the ingress address to the host interface
   ansible.builtin.import_tasks: network.yml
+  when: baremetal_host_ingress_holder | bool
 
 # The provisioner creates every volume directory world-writable (0777): only
 # root, and so the kubelet's bind mounts, may reach them through this one.

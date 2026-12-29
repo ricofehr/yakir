@@ -41,14 +41,14 @@
       global:
         domain: "{{ gitops_argocd_domain }}"
       configs:
-        params: "{{ gitops_argocd_params | combine(gitops_argocd_tracing_params if gitops_tracing_enabled | bool else {}) }}"
+        params: "{{ gitops_argocd_params | combine(gitops_argocd_tracing_params) }}"
         cm:
           # Poll the factory repository every minute rather than the default
           # three: there is no inbound webhook, and a merge should land promptly.
           timeout.reconciliation: 60s
           # Argo CD calls an Ingress Healthy only once status.loadBalancer.ingress
-          # is populated. This cluster fronts a NodePort traefik with keepalived
-          # and haproxy, so that field is never written and every application
+          # is populated. This cluster fronts a NodePort traefik with haproxy,
+          # so that field is never written and every application
           # owning an Ingress would sit Progressing for ever — which hides the
           # ones that are Progressing for a real reason. Judge the Ingress on
           # whether it actually carries rules instead.

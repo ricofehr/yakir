@@ -13,11 +13,11 @@ GIT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 MARKER="$(git rev-parse --absolute-git-dir)/.claude-post-impl-ok"
 
 # Path column of each entry; for a rename ("old -> new") keep the new path.
-# Lintable here: shell, Terraform, YAML, everything Ansible (group_vars have no
+# Lintable here: shell, YAML, everything Ansible (group_vars have no
 # extension) except the vendored collections, and the extensionless scripts.
 CHANGED="$(cd "$GIT_ROOT" && git status --porcelain -uall 2>/dev/null |
   sed -e 's/^...//' -e 's/^.* -> //' |
-  grep -E '\.(sh|tf|yml|yaml)$|^ansible/|^(up|deploy-to-libvirt|deploy-to-baremetal|\.claude/scripts/base-ref)$' |
+  grep -E '\.(sh|yml|yaml)$|^ansible/|^(deploy-to-baremetal|\.claude/scripts/base-ref)$' |
   grep -v '^ansible/collections/' || true)"
 
 [ -z "$CHANGED" ] && exit 0

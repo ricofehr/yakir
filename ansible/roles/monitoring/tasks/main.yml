@@ -18,7 +18,6 @@
   kubernetes.core.k8s:
     state: present
     template: prometheus-write-deny.yml.j2
-  when: monitoring_tracing_enabled | bool
 
 - name: Look up the existing NextSRE webhook token
   kubernetes.core.k8s_info:
@@ -229,10 +228,10 @@
                       {% raw %}Deployment {{ $labels.deployment }} in namespace {{ $labels.namespace }} has
                       unavailable or mismatched replicas compared to desired spec.{% endraw %}
       server:
-        extraFlags: "{{ monitoring_prometheus_flags + (monitoring_prometheus_tracing_flags if monitoring_tracing_enabled | bool else []) }}"
-        otlp: "{{ monitoring_prometheus_otlp if monitoring_tracing_enabled | bool else {} }}"
-        tsdb: "{{ monitoring_prometheus_tsdb if monitoring_tracing_enabled | bool else {} }}"
-        exemplars: "{{ monitoring_prometheus_exemplars if monitoring_tracing_enabled | bool else {} }}"
+        extraFlags: "{{ monitoring_prometheus_flags + monitoring_prometheus_tracing_flags }}"
+        otlp: "{{ monitoring_prometheus_otlp }}"
+        tsdb: "{{ monitoring_prometheus_tsdb }}"
+        exemplars: "{{ monitoring_prometheus_exemplars }}"
         ingress:
           ingressClassName: ingress-traefik
           enabled: true
@@ -281,7 +280,7 @@
       replicas: 1
       deploymentStrategy:
         type: Recreate
-      grafana.ini: "{{ monitoring_grafana_tracing_ini if monitoring_tracing_enabled | bool else {} }}"
+      grafana.ini: "{{ monitoring_grafana_tracing_ini }}"
       ingress:
         ingressClassName: ingress-traefik
         enabled: true
@@ -296,12 +295,12 @@
             hosts:
               - "{{ monitoring_grafana_domain }}"
       persistence:
-        enabled: "{{ monitoring_persistence_disk }}"
+        enabled: true
       # The chart's root chown runs with every capability but CHOWN dropped, so
       # on local-path (hostPath) volumes, which the kubelet does not relabel
       # with fsGroup, it cannot enter the 0700 directories Grafana creates:
       # every restart after the first start failed in Init. A new local-path
-      # volume is created world-writable, and Rook volumes get fsGroup 472.
+      # volume is created world-writable.
       initChownData:
         enabled: false
 

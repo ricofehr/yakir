@@ -7,24 +7,12 @@
     file_type: any
   register: linux_hardening_pam_modules
 
-- name: Select the PAM rules for this host and profile
+- name: Select the PAM rules whose module the host ships
   ansible.builtin.set_fact:
     linux_hardening_pam_applied: >-
       {{ linux_hardening_pam_rules
          | selectattr('module', 'in', linux_hardening_pam_modules.files | map(attribute='path') | map('basename') | list)
-         | selectattr('profiles', 'contains', linux_hardening_profile)
          | map(attribute='name') | list }}
-
-# Earlier runs wrote these blocks under Ansible's default marker. On a VM that
-# file is yakir's alone, so the old blocks are cleared once; a shared host's
-# default-marker blocks may be its owner's and are never touched.
-- name: Remove the PAM and login.defs blocks earlier runs wrote under the default marker
-  become: true
-  ansible.builtin.blockinfile:
-    path: "{{ item }}"
-    state: absent
-  loop: "{{ (linux_hardening_pam_rules | map(attribute='files') | flatten + ['/etc/login.defs']) | unique }}"
-  when: linux_hardening_profile == 'vm'
 
 - name: Write each PAM rule whose module exists, remove the others
   become: true
@@ -42,18 +30,7 @@
     msg: >-
       Not applied: {{ linux_hardening_pam_rules | rejectattr('name', 'in', linux_hardening_pam_applied)
                       | map(attribute='name') | join('; ') }}
-      (module missing on the host, or not part of the {{ linux_hardening_profile }} profile).
+      (module missing on the host).
   when: linux_hardening_pam_rules | length != linux_hardening_pam_applied | length
-
-# A shared host keeps its own hashing (Ubuntu: yescrypt).
-- name: Password Login hash
-  become: true
-  ansible.builtin.blockinfile:
-    path: /etc/login.defs
-    marker: "# {mark} YAKIR password hashing"
-    block: |
-      ENCRYPT_METHOD SHA512
-      SHA_CRYPT_MIN_ROUNDS 65536
-  when: linux_hardening_profile == 'vm'
 
 ...

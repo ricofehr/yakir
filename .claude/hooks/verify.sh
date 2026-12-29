@@ -4,12 +4,9 @@
 # Exit 2 blocks the stop and hands stderr back to the agent. The
 # stop_hook_active guard stops that from becoming an infinite loop.
 #
-# Scoping: ansible-lint runs repo-wide because CI does and it is green, and so
-# does tflint once the branch touches a .tf file. The shell checks run only on
-# files this branch touched — `up` and `deploy-to-libvirt` carry pre-existing
-# findings, and blocking every turn on debt an agent did not create either
-# halts all work or pressures it into a "fix" that breaks a working deploy
-# script.
+# Scoping: ansible-lint runs repo-wide because CI does and it is green. The
+# shell checks run only on files this branch touched, so a turn is never
+# blocked on a script it did not change.
 
 set -uo pipefail
 
@@ -64,9 +61,9 @@ fi
 # ── Shell: changed files only ────────────────────────────────────────────────
 # SC1091 is excluded: these scripts source venv/bin/activate, which does not
 # exist until the venv is built. That is environmental, not a defect.
-SH_CHANGED="$(changed_matching '(\.sh$|^up$|^deploy-to-libvirt$)')"
-# Same treatment terraform fmt gets below: gating on a linter that is not installed
-# reports an environment gap as a code defect, and nothing can clear it.
+SH_CHANGED="$(changed_matching '(\.sh$|^deploy-to-baremetal$|^\.claude/scripts/base-ref$)')"
+# Gating on a linter that is not installed reports an environment gap as a
+# code defect, and nothing can clear it.
 if [ -n "$SH_CHANGED" ] && ! command -v shellcheck >/dev/null 2>&1; then
   echo "⚠️  [verify] shellcheck not installed — changed shell scripts skipped." >&2
   SH_CHANGED=""
@@ -75,26 +72,11 @@ if [ -n "$SH_CHANGED" ]; then
   echo "🔍 [verify] shellcheck (changed scripts)"
   while IFS= read -r script; do
     [ -f "$script" ] || continue
-    if ! OUT="$(shellcheck -e SC1091 "$script" 2>&1)"; then
+    if ! OUT="$(shellcheck -x -e SC1091 "$script" 2>&1)"; then
       printf '%s\n' "$OUT" >&2
       FAILED="${FAILED}shellcheck on ${script}. "
     fi
   done <<< "$SH_CHANGED"
-fi
-
-# ── Terraform: repo-wide, as the lint CI job runs it ─────────────────────────
-if [ -n "$(changed_matching '\.tf$')" ]; then
-  echo "🔍 [verify] terraform fmt + tflint"
-  if command -v terraform >/dev/null 2>&1; then
-    terraform fmt -recursive tf >/dev/null 2>&1
-  else
-    echo "⚠️  [verify] terraform not installed — fmt skipped, tflint only." >&2
-  fi
-  # tf/ only: the gitignored collections under ansible/ ship .tf fixtures.
-  if ! OUT="$(tflint --recursive --chdir=tf --config="$ROOT/.tflint.hcl" 2>&1)"; then
-    printf '%s\n' "$OUT" >&2
-    FAILED="${FAILED}tflint. "
-  fi
 fi
 
 if [ -n "$FAILED" ]; then
@@ -102,8 +84,5 @@ if [ -n "$FAILED" ]; then
   exit 2
 fi
 
-echo "✅ [verify] ansible-lint clean; changed shell clean; terraform clean"
-
-# Visible, non-blocking: debt that predates this branch.
-echo "ℹ️  [verify] Known pre-existing debt (not gated): SC2034 in ./up." >&2
+echo "✅ [verify] ansible-lint clean; changed shell clean"
 exit 0

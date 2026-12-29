@@ -9,6 +9,5 @@
   loop: "{{ linux_hardening_kernel_sysctl }}"
   loop_control:
     label: "{{ item.name }}={{ item.value }}"
-  when: linux_hardening_profile in item.profiles | default([linux_hardening_profile])
 
 ...

@@ -1,30 +1,11 @@
 ---
 
-- name: Define ssh_config
-  become: true
-  ansible.builtin.template:
-    src: ssh_config
-    dest: /etc/ssh/ssh_config
-    mode: '0644'
-  when: linux_hardening_profile == 'vm'
-
-- name: Define sshd_config
-  become: true
-  ansible.builtin.template:
-    src: sshd_config
-    dest: /etc/ssh/sshd_config
-    mode: '0644'
-  notify:
-    - Restart ssh
-  when: linux_hardening_profile == 'vm'
-
 # Ubuntu's sshd_config includes sshd_config.d first, in name order, and the
 # first value wins: 10- comes before the 50-cloud-init.conf and
 # 60-cloudimg-settings.conf Ubuntu ships, which may allow passwords. A drop-in
 # that breaks the whole configuration, or does not take effect, is removed
 # again: left in place, the next sshd restart could lock the host out.
 - name: Harden sshd with a drop-in, leaving the host's own sshd_config alone
-  when: linux_hardening_profile == 'baremetal'
   become: true
   block:
     - name: Write the sshd hardening drop-in
