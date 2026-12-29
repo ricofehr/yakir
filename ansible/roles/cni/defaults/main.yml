@@ -29,7 +29,7 @@ cni_pod_cidr: "10.244.0.0/16"
 # Whether to check that every node's pod range lies inside the reserved range.
 cni_cilium_check_reserved_pod_range: false
 # The /16 of pod addresses given to the cloud-in-k8s platform in its
-# compute.reservedRanges (deploy-to-libvirt --reserved-pod-range). Required
+# compute.reservedRanges (deploy-to-baremetal --reserved-pod-range). Required
 # when the check is on: the run fails while it is empty.
 cni_cilium_reserved_pod_range: ""
 cni_cilium_node_taints: "node.cilium.io/agent-not-ready=true:NoExecute"

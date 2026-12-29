@@ -1,7 +1,7 @@
 ---
 
-haproxy_ip: "10.10.0.250"
-haproxy_eth: "eth0"
+# The ingress NodePorts answer on the loopback only (k8s_nodeport_addresses).
+haproxy_ip: "127.0.0.1"
 # The address HAProxy listens on for 80 and 443: every address by default.
 haproxy_bind_address: "*"
 haproxy_http_fw_port: 30080

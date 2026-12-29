@@ -1,6 +1,8 @@
 ---
 
 baremetal_host_ingress_ip: "{{ global_controlplane_endpoint_ip }}"
+# The first manager alone holds the API and ingress address.
+baremetal_host_ingress_holder: "{{ inventory_hostname == global_man01_hostname }}"
 baremetal_host_local_path_dir: "{{ global_local_path_dir }}"
 # Sources the host firewall admits: the pod CIDR (kubeadm's podSubnet) and, with
 # the cloud-in-k8s prerequisites, Kube-OVN's join network (kube_ovn_join_cidr),

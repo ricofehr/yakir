@@ -20,19 +20,28 @@ k8s_pod_cidr: "10.244.0.0/16"
 
 # Without workers the control plane carries the workloads: no NoSchedule taint.
 k8s_controlplane_schedulable: false
-# kubelet systemReserved / evictionHard; empty keeps the kubelet defaults.
-k8s_system_reserved: {}
-# The kubelet's maxPods (its default is 110).
-k8s_max_pods: 110
-k8s_eviction_hard: {}
-# The loopback kubectl proxy service on the managers.
-k8s_kubeproxy_enabled: true
-# True on a host that is not the cluster's alone: /etc/hosts only gets the
-# control-plane entry, its other lines (localhost aliases, the host's own name)
-# stay as they are.
-k8s_shared_host: false
-# kube-proxy nodePortAddresses; empty keeps NodePorts on every node address.
-k8s_nodeport_addresses: []
+# The host's own services keep this much: the pods' cgroup is capped as a group
+# at capacity minus it, and pods are evicted first. A set evictionHard replaces
+# the kubelet's defaults as a whole, so every signal is listed: its defaults,
+# with more memory headroom. Empty keeps the kubelet defaults.
+k8s_system_reserved:
+  cpu: "2"
+  memory: "8Gi"
+k8s_eviction_hard:
+  memory.available: "2Gi"
+  nodefs.available: "10%"
+  nodefs.inodesFree: "5%"
+  imagefs.available: "15%"
+  imagefs.inodesFree: "5%"
+# A node carries more pods than the kubelet's default 110 once CI jobs and
+# review deployments run. Cilium hands each node a /24 of the pod CIDR (the cni
+# role's pool mask), which holds this many.
+k8s_max_pods: 250
+# kube-proxy nodePortAddresses. HAProxy reaches the ingress NodePorts on the
+# loopback, and they answer nowhere else: on the host's addresses kube-proxy
+# would forward them to Traefik ahead of ufw, past the networks
+# --ingress-allow-cidrs allows. Empty keeps NodePorts on every node address.
+k8s_nodeport_addresses: ["127.0.0.0/8"]
 
 k8s_metric_repo: https://github.com/kubernetes-sigs/metrics-server
 

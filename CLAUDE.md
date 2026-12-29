@@ -8,31 +8,31 @@ this file is about not breaking it.
 
 ## What this is
 
-Yakir installs a base Kubernetes cluster on Ubuntu (tested on Noble) with
-kubeadm. Three deployment paths, one Ansible stack behind all of them:
+Yakir installs a base Kubernetes cluster with kubeadm straight on existing,
+shared Ubuntu hosts (tested on Noble and later), through one entry point,
+`./deploy-to-baremetal`. The VM paths (Vagrant, Terraform + libvirt) were
+removed in v2.0.0; v1.24.0 is the last release that carries them.
 
-- **Vagrant** (`./up`) — local VMs, sizings `small` / `medium` / `large`.
-- **Terraform + libvirt** (`./deploy-to-libvirt`) — VMs on a KVM hypervisor.
-- **Bare metal** (`./deploy-to-baremetal`) — one all-in-one node on an existing,
-  shared Ubuntu host. One switch, `global_baremetal`, from which `group_vars`
-  derives every difference; roles never test it themselves. Anything that
-  touches the host itself (identity, accounts, boot, network, sysctl, PAM, ssh)
-  must stay safe for the other services that host runs.
-- The deploy scripts create the symlinks and inventories everything else
-  depends on: `Vagrantfile`, `ansible/inventory`, `ansible/sizing_vars.yml`,
-  `ansible/tfinventory` and `ansible/baremetalinventory`. They are gitignored
-  and generated — never commit them, never hand-edit them. `deploy-lib.sh`
-  holds the address checks both deploy scripts source.
+- **Shared hosts.** Every host keeps its identity, accounts and other
+  services. Anything that touches the host itself (identity, accounts, boot,
+  network, sysctl, PAM, ssh) must stay safe for those services, and must never
+  lock its owner out: no `AllowUsers`/`Match` block, listen address or port in
+  the SSH drop-in, no change to the host's SSH firewall rules.
+- **Topology from the inventory.** `group_vars/all/topology` reads the
+  managers and workers from the `managers` and `nodes` groups. The control
+  plane's taint follows the worker count and Cilium's operator replicas the
+  node count. Only the first manager takes the ingress address, its port
+  checks and firewall rules, and runs HAProxy.
+- `deploy-to-baremetal` generates `ansible/baremetalinventory`. It is
+  gitignored — never commit it, never hand-edit it. `deploy-lib.sh` holds the
+  address checks the script sources.
 
 ## Commands
 
 ```sh
 cd ansible && ansible-lint          # the gate; must be clean at profile "production"
 cd ansible && ansible-galaxy collection install -r requirements.yml -p ./collections
-terraform fmt -check -recursive tf  # must be clean
-tflint --recursive --chdir=tf --config="$PWD/.tflint.hcl"   # must be clean
-shellcheck -x deploy-to-libvirt deploy-to-baremetal deploy-lib.sh   # must stay clean
-shellcheck up                       # only the pre-existing SC1091 info on venv/bin/activate
+shellcheck -x deploy-to-baremetal deploy-lib.sh   # must stay clean
 .github/scripts/release-test.sh     # the release rules (bump, pending, notes, fold); must pass
 ```
 
@@ -45,24 +45,17 @@ CI (`.github/workflows/ansible-lint.yml`, job `build`) copies `ansible/.ansible-
 `ansible/requirements.yml` to the root and runs the ansible-lint action there.
 Local and CI invocations differ; local is the one you can actually run. The `lint` job
 (`.github/workflows/lint.yml`) runs shellcheck on every tracked `*.sh`, plus
-`shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref` and `shellcheck -e SC1091 up`,
-then `.github/scripts/release-test.sh`, then `terraform fmt -check -recursive tf` and tflint over `tf/` with the root `.tflint.hcl`
-(terraform ruleset, `recommended` preset). Both are scoped to `tf/` because the gitignored
-collections under `ansible/` ship `.tf` test fixtures. `terraform validate` needs `terraform init -backend=false` in `tf/libvirt`;
-its `hashicorp/template` provider has no darwin/arm64 build, so on Apple silicon use an amd64
-Terraform binary. Without `terraform`, run tflint alone and report the reduced coverage.
+`shellcheck -x deploy-to-baremetal deploy-lib.sh .claude/scripts/base-ref`,
+then `.github/scripts/release-test.sh`.
 
 ## Layout that matters
 
 ```
 ansible/
   group_vars/all/global    global + transversal variables — the widest scope
+  group_vars/all/topology  managers and workers, read from the inventory groups
   group_vars/{leader,managers,nodes}/
-  sizing_vars/             per-sizing topology (small/medium/large VMs, baremetal)
-  inventories/             inventory_small | inventory_medium | inventory_large
-  roles/                   26 roles, see README for the one-line description of each
-tf/libvirt/                KVM provisioning
-vagrantfiles/              one Vagrantfile flavour per sizing
+  roles/                   see README for the one-line description of each
 ```
 
 Variable precedence is load-bearing: `group_vars/` overrides a role's
@@ -76,19 +69,19 @@ gets hard to reason about.
 `ansible/playbook.yml` runs four plays, and the order is a dependency chain,
 not a preference:
 
-1. **managers + nodes** — `baremetal_host` (bare metal only, first, so its
-   checks fail before anything changes), `internal_repos`, `base`,
-   `linux_hardening`, `crio`
-2. **managers**, `serial: 1` — `helm`, `keepalived` (not on bare metal), `k8s`, `haproxy`
+1. **managers + nodes** — `baremetal_host` (first, so its checks fail before
+   anything changes), `internal_repos`, `base`, `linux_hardening`, `crio`
+2. **managers**, `serial: 1` — `helm`, `k8s`, `haproxy`
 3. **nodes** — `k8s` (worker tag)
 4. **leader** — `cni`, `csi`, `postinstall`, `ingress`, `cert_manager`,
-   `reloader`, `reflector`, `monitoring`, `logcollect`, `backup`, `bench`,
-   `gitops`
+   `reloader`, `reflector`, `monitoring`, `logcollect`, `tracing`, `backup`,
+   `kube_ovn`, `multus`, `virtualization`, `gpu`, `bench`, `gitops`
 
 `serial: 1` on the manager play is deliberate — control-plane init is not
-parallelisable. Some cluster roles are conditional on `global_cluster_sizing`
-(`monitoring` skips `small`, `logcollect` runs only on `large`) or on a secret
-being set (`backup`, `gitops`). Preserve those guards when editing.
+parallelisable. Monitoring, log collection and tracing always run. Some
+cluster roles are conditional on a switch (`kube_ovn`, `multus` and
+`virtualization` on `--cloud-in-k8s`, `gpu` on `--gpu`) or on a secret being
+set (`backup`, `gitops`). Preserve those guards when editing.
 
 ## Rules
 
@@ -107,12 +100,13 @@ being set (`backup`, `gitops`). Preserve those guards when editing.
   `exclude_paths`.
 - **Collections are pinned** in `requirements.yml`. Don't float a version to
   make something work; the pin is the reproducibility guarantee.
-- **Never commit** `ansible/inventory`, `ansible/sizing_vars.yml`,
-  `Vagrantfile`, `ansible/group_vars/master/passwords`, `*.tfvars`, or
-  `*.tfstate`. All are gitignored for a reason.
-- **Never run `terraform apply` or `destroy`.** Produce a plan and hand it to a
-  human. Same for `./up` and `./deploy-to-libvirt` — these provision real VMs —
-  and for `./deploy-to-baremetal`, which reconfigures a real host.
+- **Never commit** `ansible/baremetalinventory`,
+  `ansible/group_vars/master/passwords`, or what a pre-v2.0.0 checkout left
+  behind (`Vagrantfile`, `.vagrant/`, `ansible/inventory`, `ansible/tfinventory`,
+  `ansible/sizing_vars.yml`, `tf/`, `*.tfstate`, `*.tfvars`). All are
+  gitignored for a reason.
+- **Never run `./deploy-to-baremetal`**: it reconfigures a real host. Hand the
+  command to a human.
 - Task names are read by an operator watching a run at 3am. Write them for that
   reader.
 
@@ -176,16 +170,15 @@ The **official** style guide of each language, enforced by its linters:
 |---|---|
 | Ansible | `ansible-lint`, profile `production` (`ansible/.ansible-lint`) |
 | Shell | Google Shell Style + `shellcheck` |
-| Terraform | `terraform fmt` + `tflint` |
 
 The CI jobs are the contract: `build` (`.github/workflows/ansible-lint.yml`, ansible-lint) and
-`lint` (`.github/workflows/lint.yml`, shellcheck, terraform fmt, tflint) must pass locally before a push. A sub-package
+`lint` (`.github/workflows/lint.yml`, shellcheck, the release script test) must pass locally before a push. A sub-package
 config never overrides the repository root config.
 
 ## Specialist agents
 
-Delegate scoped implementation work to the language IC agent (`ansible-ic`, `shell-ic`,
-`terraform-ic`) and reviews to
+Delegate scoped implementation work to the language IC agent (`ansible-ic`, `shell-ic`)
+and reviews to
 `quality-reviewer` and `security-reviewer`. Their definitions are in `.claude/agents/` (Claude
 Code), `.opencode/agents/` (opencode) and `.agents/agents/` (agy).
 

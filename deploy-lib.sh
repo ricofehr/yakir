@@ -1,5 +1,5 @@
 #!/bin/bash
-# Address checks shared by the deploy scripts. Sourced, not run: the functions
+# Address checks of deploy-to-baremetal. Sourced, not run: the functions
 # below that refuse a value print why and call the caller's deployhelp, which
 # exits.
 

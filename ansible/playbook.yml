@@ -5,12 +5,11 @@
     - nodes
   strategy: linear
   roles:
-    # Bare metal only, first: its checks fail before anything changes on the
-    # shared host; then it adds the ingress address, firewall rules and CPU
-    # weights the node needs there.
+    # First: its checks fail before anything changes on the shared host; then
+    # it adds the ingress address, firewall rules and CPU weights the node
+    # needs there.
     - role: baremetal_host
       tags: ["core", "baremetal"]
-      when: global_baremetal | bool
     - role: internal_repos
       tags: ["core"]
     - role: base
@@ -25,18 +24,14 @@
     - managers
   serial: 1
   strategy: linear
-  vars_files:
-    - sizing_vars.yml
   roles:
     - role: helm
       tags: ["controlplane"]
-    - role: keepalived
-      tags: ["controlplane"]
-      # A single bare-metal host has nothing to fail over to.
-      when: not global_baremetal | bool
     - role: k8s
       tags: ["controlplane"]
     - role: haproxy
+      # It listens on the ingress address, which only the first manager holds.
+      when: inventory_hostname == global_man01_hostname
       # Its own tag too, so a live cluster can take it without replaying the
       # whole control plane.
       tags: ["controlplane", "haproxy"]
@@ -45,8 +40,6 @@
   hosts:
     - nodes
   strategy: linear
-  vars_files:
-    - sizing_vars.yml
   roles:
     - role: k8s
       tags: ["worker"]
@@ -54,8 +47,6 @@
 - name: Postinstall fine-tuning and install tools & services
   hosts:
     - leader
-  vars_files:
-    - sizing_vars.yml
   roles:
     - role: cni
       tags: ["cluster", "cni"]
@@ -73,13 +64,10 @@
       tags: ["cluster", "reflector"]
     - role: monitoring
       tags: ["cluster", "certs", "monitoring"]
-      when: global_cluster_sizing != "small"
     - role: logcollect
       tags: ["cluster", "logcollect"]
-      when: global_cluster_sizing == "large"
     - role: tracing
       tags: ["cluster", "tracing"]
-      when: global_tracing_enabled | bool
     - role: backup
       tags: ["cluster", "backup"]
       when: backup_s3_accesskey_secret != ""

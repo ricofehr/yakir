@@ -54,6 +54,7 @@
         to_port: "{{ item }}"
         comment: yakir ingress
       loop: ["80", "443"]
+      when: baremetal_host_ingress_holder | bool
 
     - name: Open the API on the ingress address to the allowed networks
       community.general.ufw:
@@ -64,5 +65,6 @@
         to_port: "6443"
         comment: yakir ingress
       loop: "{{ baremetal_host_ingress_allow_cidrs.split(',') | map('trim') | select | list }}"
+      when: baremetal_host_ingress_holder | bool
 
 ...

@@ -8,6 +8,6 @@ exclude_paths:
 
 kinds:
   - playbook: "**/playbook.yml"
-  - vars: "**/{group_,sizing_}vars/**"
+  - vars: "**/group_vars/**"
 
 ...

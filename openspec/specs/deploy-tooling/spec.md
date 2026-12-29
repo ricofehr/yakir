@@ -1,7 +1,7 @@
 # deploy-tooling Specification
 
 ## Purpose
-Defines how `deploy-to-libvirt` applies yakir to a cluster, including a live one that only
+Defines how `deploy-to-baremetal` applies yakir to a cluster, including a live one that only
 needs some roles replayed.
 
 ## Requirements

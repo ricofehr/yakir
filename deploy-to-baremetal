@@ -10,7 +10,6 @@ declare INGRESS_IP="192.0.2.250"
 declare INGRESS_INTERFACE="br0"
 declare INGRESS_ALLOW_CIDRS="192.0.2.0/24"
 declare LOCAL_PATH_DIR="/opt/k8s-pvs"
-declare SIZING="large"
 declare SSH_USER="${USER}"
 declare SSH_KEY=""
 declare -a SSH_KEY_ARGS=()
@@ -68,7 +67,6 @@ Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
 --ingress-interface xxxx          the host interface (netplan bridge or ethernet) taking the ingress address, default is $INGRESS_INTERFACE
 --ingress-allow-cidrs a,b         networks allowed to reach the API when ufw is active, default is $INGRESS_ALLOW_CIDRS
 --local-path-dir xxxx             mounted filesystem holding the cluster's volumes (local-path), default is $LOCAL_PATH_DIR
---sizing xxxx                     component set, choices are small / medium / large, default is $SIZING
 --ssh-user xxxx                   user Ansible connects as (sudo rights needed), default is \$USER
 --ssh-key xxxx                    private key for that user, default is ssh's own choice
 --ask-become-pass                 prompt for the sudo password, when the user's sudo asks for one
@@ -148,11 +146,6 @@ while (($# > 0)); do
     --local-path-dir)
       shift
       LOCAL_PATH_DIR="$1"
-      shift
-      ;;
-    --sizing)
-      shift
-      SIZING="$1"
       shift
       ;;
     --ssh-user)
@@ -375,15 +368,6 @@ if [[ ! "$CNI_PLUGIN" =~ ^(flannel|calico|cilium)$ ]]; then
   echo "-c must be flannel, calico or cilium: '$CNI_PLUGIN'"
   deployhelp
 fi
-if [[ ! "$SIZING" =~ ^(small|medium|large)$ ]]; then
-  echo "--sizing must be small, medium or large: '$SIZING'"
-  deployhelp
-fi
-# The small sizing has no monitoring, so the GPUs' metrics would silently be missing.
-if [[ -n "$GPU" && "$SIZING" == "small" ]]; then
-  echo "--gpu needs --sizing medium or large: the small sizing has no monitoring for the GPU metrics"
-  deployhelp
-fi
 if [[ ! "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
   echo "not a user name: '$SSH_USER'"
   deployhelp
@@ -505,8 +489,6 @@ pip3 install -r requirements.txt
 
 pushd ansible > /dev/null
 
-ln -sf sizing_vars/sizing_vars_baremetal.yml sizing_vars.yml
-
 # Prepare inventory: one host, manager, leader and the only node.
 cat > baremetalinventory <<EOF
 [man01]
@@ -530,7 +512,6 @@ ansible-galaxy collection install -r requirements.yml -p ./collections/
 
 $ANSIBLEPATH -i baremetalinventory \
 --ssh-extra-args="$SSH_PARAMS" playbook.yml "${BECOME_PARAM[@]}" \
--e "global_baremetal=true" -e "baremetal_sizing=$SIZING" \
 -e "global_controlplane_endpoint_ip=$INGRESS_IP" -e "global_local_path_dir=$LOCAL_PATH_DIR" \
 -e "baremetal_host_ingress_interface=$INGRESS_INTERFACE" \
 -e "baremetal_host_ingress_allow_cidrs=$INGRESS_ALLOW_CIDRS" \

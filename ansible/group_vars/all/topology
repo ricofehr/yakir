@@ -1,0 +1,18 @@
+---
+
+# The cluster is the inventory: the hosts of the managers group run the control
+# plane (the first one initialises it, the others join it) and the hosts of the
+# nodes group are workers, each reached and registered on its ansible_host.
+global_k8s_managers: >-
+  {{ dict(groups[global_managers_group_name] | default([])
+          | zip(groups[global_managers_group_name] | default([]) | map('extract', hostvars, 'ansible_host')))
+     | dict2items(key_name='name', value_name='ip') }}
+global_k8s_nodes: >-
+  {{ dict(groups[global_nodes_group_name] | default([])
+          | zip(groups[global_nodes_group_name] | default([]) | map('extract', hostvars, 'ansible_host')))
+     | dict2items(key_name='name', value_name='ip') }}
+
+global_man01_hostname: "{{ global_k8s_managers[0]['name'] }}"
+global_man01_ip: "{{ global_k8s_managers[0]['ip'] }}"
+
+...

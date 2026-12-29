@@ -1,7 +1,6 @@
 {
   "permissions": {
     "allow": [
-      "Bash(terraform fmt:*)",
       "Bash(git status:*)",
       "Bash(git branch --show-current)",
       "Bash(git rev-parse:*)",
@@ -19,20 +18,14 @@
       "Bash(shfmt:*)"
     ],
     "ask": [
-      "Bash(terraform plan:*)",
       "Bash(ansible-playbook:*)",
       "Bash(gh pr create:*)",
       "Bash(git push:*)"
     ],
     "deny": [
-      "Bash(./up:*)",
-      "Bash(./deploy-to-libvirt:*)",
       "Bash(./deploy-to-baremetal:*)",
-      "Bash(vagrant:*)",
       "Bash(git push --force *)",
-      "Bash(git push -f *)",
-      "Bash(terraform apply:*)",
-      "Bash(terraform destroy:*)"
+      "Bash(git push -f *)"
     ]
   },
   "hooks": {

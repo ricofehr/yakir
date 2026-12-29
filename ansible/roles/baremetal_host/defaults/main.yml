@@ -3,6 +3,9 @@
 # The second address of the host: Kubernetes API endpoint and HAProxy's listen
 # address. The host's main address stays with the services already on it.
 baremetal_host_ingress_ip: ""
+# Whether this host takes the ingress address, its port checks and firewall
+# rules: only one host of the cluster may answer on it.
+baremetal_host_ingress_holder: true
 # The host interface it is added to (a netplan bridge or ethernet).
 baremetal_host_ingress_interface: ""
 # Comma separated networks allowed to reach the API (6443) on the ingress

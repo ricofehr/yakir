@@ -41,15 +41,9 @@ case "$REL" in
       exit 2
     fi
     ;;
-  *.tf)
-    command -v terraform >/dev/null 2>&1 && terraform fmt "$FILE" >/dev/null 2>&1
-    if ! OUT="$(tflint --chdir="$(dirname "$FILE")" --config="$ROOT/.tflint.hcl" 2>&1)"; then
-      printf 'tflint failed on %s:\n%s\n' "$REL" "$OUT" >&2
-      exit 2
-    fi
-    ;;
-  *.sh|up|deploy-to-libvirt)
-    if ! OUT="$(shellcheck "$FILE" 2>&1)"; then
+  *.sh|deploy-to-baremetal)
+    # -x follows deploy-to-baremetal's source of deploy-lib.sh.
+    if ! OUT="$(shellcheck -x "$REL" 2>&1)"; then
       printf 'shellcheck failed on %s:\n%s\n' "$REL" "$OUT" >&2
       exit 2
     fi

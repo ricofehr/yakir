@@ -1,7 +1,3 @@
-# Vagrant folder
-/.vagrant
-Vagrantfile
-
 # tmp folder
 /tmp
 
@@ -21,28 +17,7 @@ ansible/group_vars/master/passwords
 ansible/playbook.retry
 
 # ansible inventory
-ansible/inventory
-ansible/tfinventory
 ansible/baremetalinventory
-
-# env files
-ansible/sizing_vars.yml
-
-# tf files
-tf/openstack/sizing.tf
-tf/openstack/.terraform.lock.hcl
-tf/libvirt/sizing.tf
-tf/libvirt/.terraform.lock.hcl
-
-#  Local .terraform directories
-**/.terraform/*
-
-# .tfstate files
-*.tfstate
-*.tfstate.*
-
-# .tfvars files
-*.tfvars
 
 # vim tmp files
 *.swp
@@ -66,8 +41,17 @@ tf/libvirt/.terraform.lock.hcl
 *.retry
 .ansible/
 
-# terraform
+# Left over by checkouts from before v2.0.0 (the VM paths): never commit them.
+/.vagrant
+Vagrantfile
+ansible/inventory
+ansible/tfinventory
+ansible/sizing_vars.yml
+tf/
+**/.terraform/*
 .terraform/
-crash.log
-!*.tfvars.example
+*.tfstate
+*.tfstate.*
+*.tfvars
 .terraform.tfstate.lock.info
+crash.log

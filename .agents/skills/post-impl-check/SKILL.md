@@ -17,8 +17,7 @@ git status --porcelain
 ```
 
 Bucket the changed files: Ansible (anything under `ansible/` except `ansible/collections/`),
-Shell (`.sh`, plus the extensionless `up`, `deploy-to-libvirt`, `deploy-to-baremetal`), Terraform
-(`.tf` under `tf/`), and OpenSpec — the changes this branch adds or edits:
+Shell (`.sh`, plus the extensionless `deploy-to-baremetal`), and OpenSpec — the changes this branch adds or edits:
 
 ```
 { git diff --name-only "$BASE" -- ':/openspec/changes/'
@@ -31,13 +30,12 @@ Shell (`.sh`, plus the extensionless `up`, `deploy-to-libvirt`, `deploy-to-barem
 | Bucket | Auto-fix | Verify |
 |---|---|---|
 | Ansible | — | `cd ansible && ansible-lint` (profile `production`; install the pinned collections first with `ansible-galaxy collection install -r requirements.yml -p ./collections`) |
-| Shell | — | `git ls-files -z --cached --others --exclude-standard '*.sh' '*.bash' \| xargs -0 -r shellcheck`, `shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref`, `shellcheck -e SC1091 up`, `.github/scripts/release-test.sh` |
-| Terraform | `terraform fmt -recursive tf` | `terraform fmt -check -recursive tf`, `tflint --recursive --chdir=tf --config="$PWD/.tflint.hcl"`, `terraform init -backend=false && terraform validate` in each touched directory (no `terraform` on the host, or no amd64 binary on Apple silicon: run tflint alone and report the reduced coverage) |
+| Shell | — | `git ls-files -z --cached --others --exclude-standard '*.sh' '*.bash' \| xargs -0 -r shellcheck`, `shellcheck -x deploy-to-baremetal deploy-lib.sh .claude/scripts/base-ref`, `.github/scripts/release-test.sh` |
 | OpenSpec | — | `openspec validate <change> --strict` |
 
 CI is the reference: the `build` job of `.github/workflows/ansible-lint.yml` runs ansible-lint and
-the `lint` job of `.github/workflows/lint.yml` runs the shell checks, `terraform fmt -check` and
-tflint; run what they run.
+the `lint` job of `.github/workflows/lint.yml` runs the shell checks and the release script test;
+run what they run.
 
 Fix what the verifiers report and re-run, **at most 5 iterations per bucket**. Still failing → stop, report,
 do not push. Never silence a rule (`# noqa`, `//nolint`, `# shellcheck disable`) unless it is
@@ -46,8 +44,8 @@ demonstrably wrong for that line, and say so.
 ## Step 3 — Tests
 
 Run the smallest suite that exercises the diff: the off-cluster harness of each touched role that
-has one (`ansible/roles/<role>/tests/*/run.sh`). Nothing here deploys: never run `./up`,
-`./deploy-to-libvirt`, `./deploy-to-baremetal` or `terraform apply`. Fix and re-run, at most 5
+has one (`ansible/roles/<role>/tests/*/run.sh`). Nothing here deploys: never run
+`./deploy-to-baremetal`. Fix and re-run, at most 5
 attempts; still failing → stop and report.
 
 ## Step 4 — Dev-rules pass (inline)

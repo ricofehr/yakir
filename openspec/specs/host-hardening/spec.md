@@ -1,8 +1,8 @@
 # host-hardening Specification
 
 ## Purpose
-Defines what yakir's hardening changes on a host, per profile: disposable VMs (`vm`) or a
-shared bare-metal host (`baremetal`), so hardening never breaks login or boot.
+Defines what yakir's hardening changes on a shared bare-metal host, so hardening never
+breaks login, boot or the host's other services.
 
 ## Requirements
 

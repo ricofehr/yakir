@@ -1,7 +1,7 @@
 ---
 
 kube_ovn_version: "v1.17.2"
-# The managers, as the sizing files list them: OVN's central databases run there.
+# The managers, as the inventory lists them: OVN's central databases run there.
 kube_ovn_k8s_managers: []
 
 # Ranges Kube-OVN reserves on every node, for its default subnet and for the

@@ -10,7 +10,7 @@ tracing_tempo_version: "3.2.1"
 tracing_otel_collector_version: "0.178.1"
 tracing_otel_operator_version: "0.128.0"
 
-tracing_storage_class: "rook-ceph-block"
+tracing_storage_class: "local-path"
 tracing_tempo_storage_size: "20Gi"
 # Matches the loki retention, so a trace never outlives the logs it links to.
 tracing_tempo_retention: "168h"
