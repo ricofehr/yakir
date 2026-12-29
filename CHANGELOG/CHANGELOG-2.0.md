@@ -1,3 +1,12 @@
+# v2.0.1
+
+## Changes by Kind
+
+### Bug Fix
+
+- Limit every pod to 4096 processes and threads (`k8s_pod_pids_limit`), so a fork bomb in a CI job pod cannot exhaust the node's process table
+
+
 # v2.0.0
 
 ## Changes by Kind
