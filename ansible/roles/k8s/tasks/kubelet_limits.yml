@@ -1,20 +1,21 @@
 ---
 
 # kubeadm writes the kubelet's configuration once, at init or join, from the
-# kubelet-config ConfigMap. A cluster built before maxPods was set keeps the
+# kubelet-config ConfigMap. A cluster built before a limit was set keeps the
 # default: the node file is updated here, and the ConfigMap too, so that a
 # kubeadm upgrade does not put the old value back.
-- name: Set the kubelet's pod limit on the node
+- name: Set the kubelet's pod limits on the node
   become: true
   ansible.builtin.lineinfile:
     path: /var/lib/kubelet/config.yaml
-    regexp: '^maxPods:'
-    line: "maxPods: {{ k8s_max_pods | int }}"
+    regexp: "^{{ item.key }}:"
+    line: "{{ item.key }}: {{ item.value }}"
+  loop: "{{ k8s_kubelet_limits | dict2items }}"
   notify: Restart kubelet service
 
 # Now: the kubelet only reads its file at start, and a later failure would
-# leave the new limit written but not applied, with no replay noticing.
-- name: Restart the kubelet now if its pod limit changed
+# leave the new limits written but not applied, with no replay noticing.
+- name: Restart the kubelet now if its pod limits changed
   ansible.builtin.meta: flush_handlers
 
 # Imported after kubeconfig.yml, which makes this cluster the user's current
@@ -28,7 +29,7 @@
     namespace: kube-system
   register: k8s_kubelet_config
 
-- name: Set the kubelet's pod limit in kubeadm's kubelet configuration
+- name: Set the kubelet's pod limits in kubeadm's kubelet configuration
   when:
     - k8s_managers_group_name in group_names
     - k8s_kubelet_config.resources | length > 0
@@ -40,10 +41,15 @@
     namespace: kube-system
     definition:
       data:
-        kubelet: "{{ k8s_kubelet_config_text is search('(?m)^maxPods:') | ternary(
-                       k8s_kubelet_config_text | regex_replace('(?m)^maxPods:.*$', 'maxPods: ' ~ (k8s_max_pods | int)),
-                       k8s_kubelet_config_text | regex_replace('\n?$', '\nmaxPods: ' ~ (k8s_max_pods | int) ~ '\n', count=1)) }}"
-  vars:
-    k8s_kubelet_config_text: "{{ k8s_kubelet_config.resources[0].data.kubelet }}"
+        kubelet: >-
+          {%- set config = namespace(text=k8s_kubelet_config.resources[0].data.kubelet) -%}
+          {%- for key, value in k8s_kubelet_limits.items() -%}
+          {%- if config.text is search('(?m)^' ~ key ~ ':') -%}
+          {%- set config.text = config.text | regex_replace('(?m)^' ~ key ~ ':.*$', key ~ ': ' ~ value) -%}
+          {%- else -%}
+          {%- set config.text = config.text | regex_replace('\n?$', '\n' ~ key ~ ': ' ~ value ~ '\n', count=1) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{- config.text -}}
 
 ...
