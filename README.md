@@ -1428,7 +1428,7 @@ Antigravity (`agy`), with no configuration needed in your home directory:
 | `.claude/` | Claude Code agents, settings, lint hooks, helper scripts, and links to the shared skills. |
 | `.opencode/` | The agents for opencode. |
 | `openspec/` | Specs and in-flight changes. |
-| `.github/workflows/` | `ansible-lint` (job `build`), `lint` (shellcheck, terraform fmt, tflint) and `openspec-archive` (archives merged changes). |
+| `.github/workflows/` | `ansible-lint` (job `build`), `lint` (shellcheck, the release script test, terraform fmt, tflint), `openspec-archive` (archives merged changes), `release` (releases merged PRs) and `release-notes` (checks a PR's notes). |
 | `.github/dependabot.yml` | Weekly updates for GitHub Actions, pip, Terraform and the Go test module. |
 
 Start a task with `/new-task <what you want>` (Claude Code) or by asking the agent to run the
@@ -1438,6 +1438,34 @@ tools of the files you touch (`ansible-lint` from the `venv`, `shellcheck`, `ter
 The `openspec-archive` workflow needs the `OPENSPEC_ARCHIVE_TOKEN` repository secret: a
 fine-grained token with *Contents* and *Pull requests* read/write on this repository, stored
 with `gh secret set OPENSPEC_ARCHIVE_TOKEN` (it prompts for the value).
+
+### Releases
+
+Every PR merged into `main` is released according to its title's conventional type:
+
+| PR title | Release |
+|---|---|
+| `feat: …` / `feat(scope): …` | minor: `v1.24.0` → `v1.25.0` |
+| `fix: …` | patch: `v1.25.0` → `v1.25.1` |
+| `<type>!: …` | major: `v1.25.1` → `v2.0.0` |
+| `chore`, `ci`, `docs`, `refactor`, `test`, … | none; its notes go into the next release |
+
+The type is read from the merge commit (squash subject, or a merge commit's PR title), so merge with
+**squash**; a rebase merge releases each of its feat/fix commits separately. Title a CI-only fix
+`ci:`, not `fix(ci):`.
+
+A PR writes its release notes as one-line bullets under `### Improvement` or `### Bug Fix` in
+[`CHANGELOG/unreleased.md`](CHANGELOG/unreleased.md), never under a version number; the
+`release-notes` check refuses a `feat` or `fix` PR that adds none. On merge, the `release`
+workflow tags the merge commit `vX.Y.Z` (annotated), publishes a GitHub release made of the bullets
+added since the previous release, and moves them into `CHANGELOG/CHANGELOG-X.Y.md` through a
+`chore(release)` PR it merges itself, with the same `OPENSPEC_ARCHIVE_TOKEN` secret. Each run
+catches up: it releases every merged feat/fix commit since the latest tag that has none yet, and
+folds every release still missing from the changelog, so a cancelled or failed run is made good by
+the next one (or by *Re-run*).
+Past releases: one `CHANGELOG/CHANGELOG-X.Y.md` per minor, newest first, and the
+[GitHub releases](../../releases). `.github/scripts/release.sh` holds the rules
+(`bump`, `next`, `notes`, `fold`, `section`) and `.github/scripts/release-test.sh` tests them.
 
 ## TODO
 

@@ -33,6 +33,7 @@ terraform fmt -check -recursive tf  # must be clean
 tflint --recursive --chdir=tf --config="$PWD/.tflint.hcl"   # must be clean
 shellcheck -x deploy-to-libvirt deploy-to-baremetal deploy-lib.sh   # must stay clean
 shellcheck up                       # only the pre-existing SC1091 info on venv/bin/activate
+.github/scripts/release-test.sh     # the release rules (bump, pending, notes, fold); must pass
 ```
 
 **Run `ansible-lint` from `ansible/`, not from the repo root.** `ansible.cfg`
@@ -45,7 +46,7 @@ CI (`.github/workflows/ansible-lint.yml`, job `build`) copies `ansible/.ansible-
 Local and CI invocations differ; local is the one you can actually run. The `lint` job
 (`.github/workflows/lint.yml`) runs shellcheck on every tracked `*.sh`, plus
 `shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref` and `shellcheck -e SC1091 up`,
-then `terraform fmt -check -recursive tf` and tflint over `tf/` with the root `.tflint.hcl`
+then `.github/scripts/release-test.sh`, then `terraform fmt -check -recursive tf` and tflint over `tf/` with the root `.tflint.hcl`
 (terraform ruleset, `recommended` preset). Both are scoped to `tf/` because the gitignored
 collections under `ansible/` ship `.tf` test fixtures. `terraform validate` needs `terraform init -backend=false` in `tf/libvirt`;
 its `hashicorp/template` provider has no darwin/arm64 build, so on Apple silicon use an amd64
@@ -138,6 +139,12 @@ commands, they run the same skills. The chain skills (`new-task`, `post-impl-che
 7. **Push** — `push-pr`: commit, push with `--force-with-lease`, open or update the PR.
 8. **Archive** — automatic: when the PR merges, `.github/workflows/openspec-archive.yml` archives
    every complete change onto the rolling `chore/openspec-archive` PR and merges it.
+9. **Release** — automatic: when a `feat`, `fix` or `<type>!` PR merges,
+   `.github/workflows/release.yml` tags the merge commit `vX.Y.Z`, publishes its GitHub release from
+   the notes the PR added to `CHANGELOG/unreleased.md`, and merges a `chore(release)` PR that moves
+   them into `CHANGELOG/CHANGELOG-X.Y.md`. After each merge, check that the tag, the release and the
+   notes PR came out (`gh run list --workflow release`, `gh release view`); report a red run, and
+   never tag or release by hand on top of it.
 
 Phases 4 → 7 run as one automatic chain after gate 2. If a step fails, stop: report what failed
 and what was skipped, and wait for the user. A halt is a stop, not a retry. The user can opt out
@@ -184,6 +191,11 @@ Code), `.opencode/agents/` (opencode) and `.agents/agents/` (agy).
 
 ## PR discipline
 
+- The PR title's conventional type sets the release: `feat` → minor, `fix` → patch, `<type>!` →
+  major (breaking), anything else → none. Choose it deliberately.
+- A `feat`, `fix` or breaking PR adds its release notes as one-line bullets under `### Improvement`
+  or `### Bug Fix` in `CHANGELOG/unreleased.md`. Never write a version number: the `release`
+  workflow picks it at merge.
 - Never push until linters pass and both review agents are clean of HIGH and MEDIUM findings.
 - Update the commit message and PR description from the full diff on every push.
 - Refresh README / docs in the same commit when a public interface, flag or config changes.

@@ -1,0 +1,154 @@
+---
+# Releases the feat/fix PRs merged into the default branch (spec: release-management).
+#
+# Each run catches up, like openspec-archive: it walks the first-parent
+# commits since the latest release tag and releases, in order, every one whose
+# merged title asks for it (release.sh title + bump: feat -> minor, fix ->
+# patch, <type>! -> major, anything else -> nothing). A run that a newer push
+# cancelled while it waited, or one that failed half-way, is made good by the
+# next one: commits that already carry a release tag are skipped, and only the
+# changelog sections still missing are folded.
+#
+# The title is read from the merge commit itself, never from the PR, which its
+# author can rename after the merge. Each release is an annotated vX.Y.Z tag
+# and a GitHub release made of the bullets the commit's CHANGELOG/unreleased.md
+# holds and the previous release's did not. Those bullets then move into
+# CHANGELOG/CHANGELOG-X.Y.md through a chore(release) PR merged without review.
+#
+# GITHUB_TOKEN tags and releases. The notes PR needs a token that may open and
+# merge PRs: it reuses OPENSPEC_ARCHIVE_TOKEN, the one the openspec-archive
+# workflow merges its rolling PR with. Only repository code runs here.
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Release every merged feat/fix commit not released yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release=.github/scripts/release.sh
+          prev="$("${release}" latest)"
+          if ! "${release}" next "${prev}" patch >/dev/null 2>&1; then
+            echo "::error::the latest tag ${prev} is not vX.Y.Z: push the backfilled release tags first"
+            exit 1
+          fi
+
+          unreleased_at() {
+            git show "$1:CHANGELOG/unreleased.md" 2>/dev/null || true
+          }
+          publish() { # <version> <commit> <kind> <title>; prev is the release before it
+            unreleased_at "${prev}" >"${RUNNER_TEMP}/old.md"
+            unreleased_at "$2" >"${RUNNER_TEMP}/new.md"
+            "${release}" notes "${RUNNER_TEMP}/old.md" "${RUNNER_TEMP}/new.md" "$3" "$4" \
+              >"${RUNNER_TEMP}/notes.md"
+            [[ -s "${RUNNER_TEMP}/notes.md" ]] || { echo "::error::no notes for $1"; exit 1; }
+            gh release create "$1" --verify-tag --title "Yakir $1" --notes-file "${RUNNER_TEMP}/notes.md"
+          }
+          # An earlier run may have stopped between the tag and its release.
+          if ! gh release view "${prev}" >/dev/null 2>&1; then
+            latest="${prev}"
+            prev="$(git tag --list 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V |
+              grep -B1 -xF "${latest}" | head -n 1)"
+            title="$("${release}" title "${latest}^{commit}")"
+            publish "${latest}" "${latest}^{commit}" "$("${release}" bump "${title}")" "${title}"
+            prev="${latest}"
+          fi
+
+          # Feat/fix commits after the latest tag, without a release tag yet.
+          "${release}" pending "${prev}" "${GITHUB_SHA}" >"${RUNNER_TEMP}/pending.tsv"
+          while IFS=$'\t' read -r commit kind title; do
+            version="$("${release}" next "${prev}" "${kind}")"
+            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${version}" >/dev/null 2>&1; then
+              echo "::error::tag ${version} already exists on the remote; ${commit::7} is not released"
+              exit 1
+            fi
+            tag="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags" -f tag="${version}" \
+              -f message="Yakir ${version}" -f object="${commit}" -f type=commit --jq .sha)"
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${version}" -f sha="${tag}" >/dev/null
+            git fetch --quiet origin "refs/tags/${version}:refs/tags/${version}"
+            publish "${version}" "${commit}" "${kind}" "${title}"
+            echo "Released ${commit::7} as ${version} (${kind}): ${title}"
+            prev="${version}"
+          done <"${RUNNER_TEMP}/pending.tsv"
+
+      - name: Move released notes into the changelog
+        env:
+          GH_TOKEN: ${{ secrets.OPENSPEC_ARCHIVE_TOKEN }}
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release=.github/scripts/release.sh
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --quiet origin "${GITHUB_REF_NAME}"
+          git checkout --quiet -B release-notes FETCH_HEAD
+
+          git fetch --quiet --tags origin
+          # Releases newer than the newest one the changelog already holds.
+          missing=()
+          while read -r version; do
+            [[ -z "$("${release}" section "${version}" 2>/dev/null)" ]] || break
+            missing=("${version}" "${missing[@]}")
+          done < <(git tag --list 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -rV)
+          folded=()
+          for version in "${missing[@]}"; do
+            GH_TOKEN="${READ_TOKEN}" gh release view "${version}" --json body --jq .body >"${RUNNER_TEMP}/notes.md"
+            "${release}" fold "${version}" "${RUNNER_TEMP}/notes.md"
+            folded+=("${version}")
+          done
+          if ((${#folded[@]} == 0)); then
+            echo "Every release's notes are already in the changelog."
+            exit 0
+          fi
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "::error::OPENSPEC_ARCHIVE_TOKEN is not set; fold ${folded[*]} by hand with release.sh fold"
+            exit 1
+          fi
+
+          git add CHANGELOG
+          git commit --quiet -m "chore(release): notes of ${folded[*]}"
+          # Merged unread with the ruleset bypass: it may only touch CHANGELOG/.
+          outside="$(git diff --name-only HEAD~1 HEAD | grep -v '^CHANGELOG/' || true)"
+          if [[ -n "${outside}" ]]; then
+            echo "::error::refusing the notes commit, it touches: ${outside}"
+            exit 1
+          fi
+          # A fresh branch per run: moving an existing one over merged workflow
+          # changes would need a Workflows permission, and a predictable name
+          # could be taken by a fork's PR. Notes PRs of earlier runs that never
+          # merged hold the same notes: close them.
+          gh pr list --state open --json number,headRefName,isCrossRepository \
+            --jq '.[] | select((.isCrossRepository | not) and (.headRefName | startswith("chore/release-notes-"))) | .number' |
+            while read -r stale; do
+              gh pr close "${stale}" --delete-branch --comment "Superseded by the release run ${GITHUB_RUN_ID}."
+            done
+          branch="chore/release-notes-${folded[-1]}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh auth setup-git
+          git -c core.hooksPath=/dev/null push --quiet origin "HEAD:refs/heads/${branch}"
+          pr="$(gh pr create --base "${GITHUB_REF_NAME}" --head "${branch}" \
+            --title "chore(release): notes of ${folded[*]}" \
+            --body "Moves the notes of ${folded[*]} from \`CHANGELOG/unreleased.md\` into \`CHANGELOG/CHANGELOG-X.Y.md\`. Opened by the \`release\` workflow and merged without review.")"
+          # --admin: the default-branch ruleset lets an admin's merge through
+          # only when the merge asks for the bypass.
+          gh pr merge "${pr}" --squash --admin --delete-branch --match-head-commit "$(git rev-parse HEAD)"

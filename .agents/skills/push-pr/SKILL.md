@@ -31,6 +31,16 @@ If the diff changes a CLI flag, an API, a config option or an infrastructure res
 README or `docs/` page describes, update that page in the same commit. Don't invent docs for
 undocumented code.
 
+## Step 3b — Release notes
+
+Pick the PR title's conventional type now: it sets the release (`feat` → minor, `fix` → patch,
+`<type>!` → major for a breaking change, `chore`/`ci`/`docs`/`refactor`/`test` → none; a CI-only fix
+is `ci:`, not `fix(ci):`). The squash commit carries this title, and the workflow reads it there. For a
+`feat`, `fix` or breaking PR, add one-line bullets under `### Improvement` or `### Bug Fix` in
+`CHANGELOG/unreleased.md`, in the style of the `CHANGELOG/CHANGELOG-*.md` files, from the full
+diff. Never write a version number or a `# vX.Y.Z` heading: the `release` workflow does that at
+merge. Without a bullet the `release-notes` check fails the PR.
+
 ## Step 4 — Commit
 
 Match the style of `git log -10`. Write the message from the full branch diff: an imperative
@@ -47,7 +57,9 @@ A rejected push → report and stop. Never `--force`.
 
 ## Step 6 — PR
 
-- No PR yet → `gh pr create --draft --base "$(.claude/scripts/base-ref --name)" --head <branch>`.
+- No PR yet → `gh pr create --draft --base "$(.claude/scripts/base-ref --name)" --head <branch>
+  --title "<type>(<scope>): <summary>"`, the type picked in Step 3b. Keep the title in step on later
+  pushes (`gh pr edit --title`): the squash merge uses it, and the `release` workflow reads it.
 - Then rewrite the body from the full diff with `gh pr edit <number> --body`:
 
   ```
@@ -73,3 +85,9 @@ missing `OPENSPEC_ARCHIVE_TOKEN` secret, tell the user to add a fine-grained tok
 their own terminal (not through the agent), so it never appears in the conversation:
 `gh secret set OPENSPEC_ARCHIVE_TOKEN` prompts for the value without echoing it, on any OS.
 Never ask for the token or read it.
+
+## Step 8 — Release pointer
+
+For a `feat`, `fix` or breaking title, say in one line which bump the merge will cut (minor,
+patch or major) and that the `release` workflow tags, releases and folds the notes by itself.
+Never create a tag or a release here.
