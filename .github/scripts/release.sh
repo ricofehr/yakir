@@ -6,10 +6,12 @@
 #   release.sh bump <pr-title>             -> major | minor | patch | none
 #   release.sh latest                      -> highest vX.Y[.Z] tag of the repository
 #   release.sh next <tag> <kind>           -> vX.Y.Z after <tag> for a <kind> bump; refuses a
-#                                             legacy vX.Y tag (backfill the history first)
+#                                             legacy vX.Y tag (backfill the history first);
+#                                             an empty <tag> (no release yet) gives v0.1.0
 #   release.sh pending <tag> <commit>      -> "<commit>\t<kind>\t<title>" per feat/fix commit of the
 #                                             first-parent line after <tag> up to <commit> that
-#                                             carries no release tag; refuses a <tag> off that line
+#                                             carries no release tag; refuses a <tag> off that line;
+#                                             with an empty <tag>, <commit> alone is considered
 #   release.sh has-notes <patch>           -> succeeds when the diff adds a "- " bullet
 #   release.sh notes <old> <new> [<kind> <title>]
 #                                          -> bullets of <new> absent from <old>, by section;
@@ -64,23 +66,34 @@ cmd_bump() {
 }
 
 cmd_latest() {
-  git tag --list 'v[0-9]*' | grep -E "${TAG_RE}" | sort -V | tail -n 1
+  git tag --list 'v[0-9]*' | { grep -E "${TAG_RE}" || true; } | sort -V | tail -n 1
 }
 
 cmd_next() {
   local tag="$1" kind="$2"
+  case "${kind}" in major | minor | patch) ;; *) die "unknown bump kind: ${kind}" ;; esac
+  if [[ -z "${tag}" ]]; then
+    echo "v0.1.0"
+    return
+  fi
   [[ "${tag}" =~ ${FULL_RE} ]] || die "not a vX.Y.Z release tag: ${tag}"
   local major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}" patch="${BASH_REMATCH[3]}"
   case "${kind}" in
     major) echo "v$((major + 1)).0.0" ;;
     minor) echo "v${major}.$((minor + 1)).0" ;;
     patch) echo "v${major}.${minor}.$((patch + 1))" ;;
-    *) die "unknown bump kind: ${kind}" ;;
   esac
 }
 
 cmd_pending() {
   local tag="$1" head="$2" commit title kind
+  if [[ -z "${tag}" ]]; then
+    # No release yet: the pushed commit may start them, older history never.
+    title="$(cmd_title "${head}")"
+    kind="$(cmd_bump "${title}")"
+    [[ "${kind}" == none ]] || printf '%s\t%s\t%s\n' "$(git rev-parse "${head}^{commit}")" "${kind}" "${title}"
+    return 0
+  fi
   # An old run's commit, already behind the latest release: nothing to do.
   git merge-base --is-ancestor "${head}" "${tag}" && return 0
   grep -qxF "$(git rev-parse "${tag}^{commit}")" < <(git rev-list --first-parent "${head}") ||
@@ -133,6 +146,7 @@ cmd_fold() {
   local version="$1" notes="$2" file tmp
   file="$(changelog_of "${version}")"
   [[ -s "${notes}" ]] || die "no notes to fold into ${file}"
+  mkdir -p "${CHANGELOG_DIR}"
   tmp="$(mktemp)"
   {
     printf '# %s\n\n' "${version}"

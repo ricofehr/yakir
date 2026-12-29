@@ -1,5 +1,9 @@
 ---
-# Releases the feat/fix PRs merged into the default branch (spec: release-management).
+# Releases the feat/fix PRs merged into main (spec: release-on-merge).
+#
+# Verbatim copy of ~/.claude/.github/workflows/release.yml: never edit a copy.
+# The release title is "<RELEASE_NAME> vX.Y.Z", RELEASE_NAME being the
+# repository variable of that name, or the repository name when it is unset.
 #
 # Each run catches up, like openspec-archive: it walks the first-parent
 # commits since the latest release tag and releases, in order, every one whose
@@ -22,6 +26,7 @@ name: release
 
 on:
   push:
+    # main only, in every repository: merges elsewhere release nothing.
     branches: [main]
 
 permissions: {}
@@ -36,6 +41,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      RELEASE_NAME: ${{ vars.RELEASE_NAME || github.event.repository.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,14 +55,17 @@ jobs:
         run: |
           set -euo pipefail
           release=.github/scripts/release.sh
+          # The checkout keeps no credentials; private repositories need them to fetch.
+          gh auth setup-git
           prev="$("${release}" latest)"
-          if ! "${release}" next "${prev}" patch >/dev/null 2>&1; then
+          # No tag yet: the first feat/fix/breaking merge is released as v0.1.0.
+          if [[ -n "${prev}" ]] && ! "${release}" next "${prev}" patch >/dev/null 2>&1; then
             echo "::error::the latest tag ${prev} is not vX.Y.Z: push the backfilled release tags first"
             exit 1
           fi
 
           unreleased_at() {
-            git show "$1:CHANGELOG/unreleased.md" 2>/dev/null || true
+            [[ -z "$1" ]] || git show "$1:CHANGELOG/unreleased.md" 2>/dev/null || true
           }
           publish() { # <version> <commit> <kind> <title>; prev is the release before it
             unreleased_at "${prev}" >"${RUNNER_TEMP}/old.md"
@@ -63,13 +73,14 @@ jobs:
             "${release}" notes "${RUNNER_TEMP}/old.md" "${RUNNER_TEMP}/new.md" "$3" "$4" \
               >"${RUNNER_TEMP}/notes.md"
             [[ -s "${RUNNER_TEMP}/notes.md" ]] || { echo "::error::no notes for $1"; exit 1; }
-            gh release create "$1" --verify-tag --title "Yakir $1" --notes-file "${RUNNER_TEMP}/notes.md"
+            gh release create "$1" --verify-tag --title "${RELEASE_NAME} $1" --notes-file "${RUNNER_TEMP}/notes.md"
           }
           # An earlier run may have stopped between the tag and its release.
-          if ! gh release view "${prev}" >/dev/null 2>&1; then
+          if [[ -n "${prev}" ]] && ! gh release view "${prev}" >/dev/null 2>&1; then
             latest="${prev}"
             prev="$(git tag --list 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V |
               grep -B1 -xF "${latest}" | head -n 1)"
+            [[ "${prev}" != "${latest}" ]] || prev="" # the first release: notes since nothing
             title="$("${release}" title "${latest}^{commit}")"
             publish "${latest}" "${latest}^{commit}" "$("${release}" bump "${title}")" "${title}"
             prev="${latest}"
@@ -84,7 +95,7 @@ jobs:
               exit 1
             fi
             tag="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags" -f tag="${version}" \
-              -f message="Yakir ${version}" -f object="${commit}" -f type=commit --jq .sha)"
+              -f message="${RELEASE_NAME} ${version}" -f object="${commit}" -f type=commit --jq .sha)"
             gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${version}" -f sha="${tag}" >/dev/null
             git fetch --quiet origin "refs/tags/${version}:refs/tags/${version}"
             publish "${version}" "${commit}" "${kind}" "${title}"
@@ -101,10 +112,12 @@ jobs:
           release=.github/scripts/release.sh
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch --quiet origin "${GITHUB_REF_NAME}"
+          # The checkout keeps no credentials: fetch with the run's own token.
+          GH_TOKEN="${READ_TOKEN}" gh auth setup-git
+          GH_TOKEN="${READ_TOKEN}" git fetch --quiet origin "${GITHUB_REF_NAME}"
           git checkout --quiet -B release-notes FETCH_HEAD
 
-          git fetch --quiet --tags origin
+          GH_TOKEN="${READ_TOKEN}" git fetch --quiet --tags origin
           # Releases newer than the newest one the changelog already holds.
           missing=()
           while read -r version; do
@@ -144,7 +157,6 @@ jobs:
               gh pr close "${stale}" --delete-branch --comment "Superseded by the release run ${GITHUB_RUN_ID}."
             done
           branch="chore/release-notes-${folded[-1]}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh auth setup-git
           git -c core.hooksPath=/dev/null push --quiet origin "HEAD:refs/heads/${branch}"
           pr="$(gh pr create --base "${GITHUB_REF_NAME}" --head "${branch}" \
             --title "chore(release): notes of ${folded[*]}" \

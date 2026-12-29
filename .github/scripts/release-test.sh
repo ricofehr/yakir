@@ -51,7 +51,7 @@ git init --quiet repo
   commit() { git -c user.name=t -c user.email=t@example.com commit --quiet --allow-empty -m "$1" -m "${2:-}"; }
   commit "feat(gpu): GPUs as DRA devices (#89)"
   check "title of a squash merge" "feat(gpu): GPUs as DRA devices" "$("${SCRIPT}" title HEAD)"
-  commit "Merge pull request #35 from someone/yakir-on-baremetal" "feat(baremetal): one all-in-one node"
+  commit "Merge pull request #35 from someone/one-node" "feat(baremetal): one all-in-one node"
   check "title of a merge commit" "feat(baremetal): one all-in-one node" "$("${SCRIPT}" title HEAD)"
   commit "Merge pull request #1 from x/y (#7)" "feat!: posing as a merge"
   check "title of a squash posing as a merge" "Merge pull request #1 from x/y" "$("${SCRIPT}" title HEAD)"
@@ -241,6 +241,27 @@ if "${SCRIPT}" fold v1.27.0 empty.md 2>/dev/null; then
 else
   check "fold refuses empty notes" refused refused
 fi
+
+# --- the first release, in a repository with no tag yet --------------------
+check "next with no tag, minor" v0.1.0 "$("${SCRIPT}" next "" minor)"
+check "next with no tag, patch" v0.1.0 "$("${SCRIPT}" next "" patch)"
+check "next with no tag, major" v0.1.0 "$("${SCRIPT}" next "" major)"
+(
+  mkdir untagged && cd untagged && git init --quiet
+  ucommit() { git -c user.name=t -c user.email=t@example.com commit --quiet --allow-empty -m "$1"; }
+  ucommit "chore: bootstrap repository"
+  check "latest with no tag" "" "$("${SCRIPT}" latest)"
+  check "no tag, chore pushed: nothing" "" "$("${SCRIPT}" pending "" HEAD)"
+  ucommit "feat: an older feature (#1)"
+  ucommit "fix: the pushed fix (#2)"
+  check "no tag: only the pushed commit" "$(git rev-parse HEAD)	patch	fix: the pushed fix" \
+    "$("${SCRIPT}" pending "" HEAD)"
+)
+
+# --- fold in a repository with no changelog yet ------------------------------
+printf '## Changes by Kind\n\n### Improvement\n\n- first\n' >notes-0.1.0.md
+CHANGELOG_DIR=fresh/CHANGELOG "${SCRIPT}" fold v0.1.0 notes-0.1.0.md
+check "fold creates the changelog folder" "# v0.1.0" "$(head -n 1 fresh/CHANGELOG/CHANGELOG-0.1.md)"
 
 if ((failures > 0)); then
   echo "${failures} failure(s)"
