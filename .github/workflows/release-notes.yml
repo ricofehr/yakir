@@ -1,0 +1,50 @@
+---
+# Refuses a feat, fix or breaking PR that adds no release note bullet to
+# CHANGELOG/unreleased.md (spec: release-management). Read-only token, no
+# secret. The bump rule comes from the base branch's release.sh, so a PR cannot
+# change the rule that judges it; the diff comes from the PR files API.
+name: release-notes
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Check the PR's release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.pull_request.title }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [[ ! -x .github/scripts/release.sh ]]; then
+            echo "The base branch has no release rules yet; nothing to check."
+            exit 0
+          fi
+          kind="$(.github/scripts/release.sh bump "${TITLE}")"
+          if [[ "${kind}" == none ]]; then
+            echo "No release for this title; release notes are optional."
+            exit 0
+          fi
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${NUMBER}/files" \
+            --jq '.[] | select(.filename == "CHANGELOG/unreleased.md") | .patch // ""' >"${RUNNER_TEMP}/notes.patch"
+          if .github/scripts/release.sh has-notes "${RUNNER_TEMP}/notes.patch"; then
+            echo "Release notes found for this ${kind} release."
+          else
+            echo "::error::a ${kind} release needs its notes: add '- ...' bullets under '### Improvement' or '### Bug Fix' in CHANGELOG/unreleased.md"
+            exit 1
+          fi

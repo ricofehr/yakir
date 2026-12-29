@@ -31,7 +31,7 @@ Shell (`.sh`, plus the extensionless `up`, `deploy-to-libvirt`, `deploy-to-barem
 | Bucket | Auto-fix | Verify |
 |---|---|---|
 | Ansible | — | `cd ansible && ansible-lint` (profile `production`; install the pinned collections first with `ansible-galaxy collection install -r requirements.yml -p ./collections`) |
-| Shell | — | `git ls-files -z --cached --others --exclude-standard '*.sh' '*.bash' \| xargs -0 -r shellcheck`, `shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref`, `shellcheck -e SC1091 up` |
+| Shell | — | `git ls-files -z --cached --others --exclude-standard '*.sh' '*.bash' \| xargs -0 -r shellcheck`, `shellcheck -x deploy-to-libvirt deploy-to-baremetal .claude/scripts/base-ref`, `shellcheck -e SC1091 up`, `.github/scripts/release-test.sh` |
 | Terraform | `terraform fmt -recursive tf` | `terraform fmt -check -recursive tf`, `tflint --recursive --chdir=tf --config="$PWD/.tflint.hcl"`, `terraform init -backend=false && terraform validate` in each touched directory (no `terraform` on the host, or no amd64 binary on Apple silicon: run tflint alone and report the reduced coverage) |
 | OpenSpec | — | `openspec validate <change> --strict` |
 
