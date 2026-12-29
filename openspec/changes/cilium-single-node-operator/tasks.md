@@ -13,5 +13,5 @@
 
 - [x] 3.1 `cd ansible && ansible-lint` clean
 - [x] 3.2 Render the value for both paths
-- [ ] 3.3 On the bare-metal host: the deploy passes the Cilium wait with one operator replica
+- [x] 3.3 On the bare-metal host: the deploy passes the Cilium wait with one operator replica
 - [x] 3.4 Grep the diff and the change folder for personal or lab data
