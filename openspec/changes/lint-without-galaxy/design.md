@@ -44,3 +44,7 @@ caching collections between runs; vendoring the collections into the repository.
   module argspecs matter to ansible-lint; the version check guards the version.
 - [pip resolves unpinned transitive dependencies] → same as before (the action did the same); the
   direct tools are pinned.
+
+## Follow-ups
+
+- **Tag commits checked on every run.** The version column alone does not prove the commit; `git ls-remote --tags` of `refs/tags/<version>` (and its peeled `^{}` line) must equal the fallback commit, so a mistyped commit fails on every run instead of at the next Galaxy outage. It costs one request per collection to GitHub, which the fallback needs anyway.

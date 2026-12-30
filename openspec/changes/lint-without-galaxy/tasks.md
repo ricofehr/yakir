@@ -16,3 +16,7 @@
 ## 4. Live check
 
 - [x] 4.1 On the PR: `Ansible Lint` and `lint` run on `yakir-yakir` runner pods and pass while Galaxy is down (the log shows the fallback path). Done on the PR: both runs of `Ansible Lint` on `yakir-yakir` runner pods logged the Galaxy failure warning, installed the four pinned collections from GitHub and passed profile `production`; `lint` passed on a `yakir-yakir` pod too.
+
+## 5. Follow-ups asked during review
+
+- [x] 5.1 Check on every run that each fallback commit is the commit its release tag points to (`git ls-remote`, annotated tags peeled); a mistyped commit fails at once. Verified locally: the real table passes, a commit with one changed character fails naming both commits

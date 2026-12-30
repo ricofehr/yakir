@@ -2,8 +2,8 @@
 # Installs the collections pinned in ansible/requirements.yml into
 # ansible/collections. Galaxy first; when Galaxy fails, each collection comes
 # from its GitHub repository at the commit of its release tag (FALLBACK).
-# Every run checks that FALLBACK carries the pinned versions, and that the
-# installed versions equal the pinned ones.
+# Every run checks that FALLBACK carries the pinned versions and the commits
+# their release tags point to, and that the installed versions equal the pins.
 #
 # Bumping a pin in requirements.yml means bumping its line in FALLBACK too.
 set -euo pipefail
@@ -45,6 +45,23 @@ check_fallback_table() {
       status=1
     fi
   done <<<"$PINS"
+  return "$status"
+}
+
+# Fails when a FALLBACK commit is not the commit its release tag points to
+# (annotated tags are peeled), so a mistyped commit fails on every run, not at
+# the next Galaxy outage.
+check_tag_commits() {
+  local name version commit tagged status=0
+  while read -r name version commit; do
+    tagged="$(git ls-remote --tags "https://github.com/ansible-collections/${name}.git" \
+      "refs/tags/${version}" "refs/tags/${version}^{}" | awk '{ sha = $1 } END { print sha }')" ||
+      tagged=""
+    if [[ "$tagged" != "$commit" ]]; then
+      echo "::error::$name: tag $version points to ${tagged:-nothing}, the fallback in $0 is $commit" >&2
+      status=1
+    fi
+  done <<<"$FALLBACK"
   return "$status"
 }
 
@@ -90,6 +107,7 @@ main() {
   PINS="$(pinned_collections)"
   readonly PINS
   check_fallback_table
+  check_tag_commits
   if ! install_from_galaxy; then
     echo "::warning::Ansible Galaxy failed; installing the pinned collections from GitHub"
     install_from_github
