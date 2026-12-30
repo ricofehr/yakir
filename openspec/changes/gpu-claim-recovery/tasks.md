@@ -16,5 +16,7 @@
 
 ## 3. Live check (after merge, with the owner's go)
 
-- [ ] 3.1 Replay `--ansible-tags gpu` with `--gpu`: timer active on the GPU node, a second replay reports no change
-- [ ] 3.2 Make the LLM engine's claim unresolvable, as a reboot does (remove its claim CDI spec under `/var/run/cdi`, kill the container): the pod waits on "unresolvable CDI devices", then within three minutes the journal logs its deletion and the new pod is Running with a new claim
+- [x] 3.1 Replay `--ansible-tags gpu` with `--gpu`: timer active on the GPU node, a second replay reports no change
+- [x] 3.2 Make the LLM engine's claim unresolvable, as a reboot does (remove its claim CDI spec under `/var/run/cdi`, kill the container): the pod waits on "unresolvable CDI devices", then within three minutes the journal logs its deletion and the new pod is Running with a new claim
+
+Live result: on the single GPU node the first replay reported changed=3 (script, units, timer) and the second changed=0. `systemd-analyze verify` was clean, and a manual run succeeded with nothing to delete. After the engine claim's CDI spec was removed and the container stopped, the pod waited on CreateContainerError. The job deleted it 78 seconds later, and its replacement was Ready with a new claim.
