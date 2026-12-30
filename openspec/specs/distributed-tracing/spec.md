@@ -7,21 +7,6 @@ request can be followed from the ingress to the application.
 
 ## Requirements
 
-### Requirement: Tracing stack is deployed on the large sizing only
-The tracing stack SHALL be deployed when the cluster sizing is `large` and SHALL NOT be
-deployed on `small` or `medium`. Every tracing-related setting added to other components
-SHALL follow the same gate.
-
-#### Scenario: Large cluster
-- **WHEN** the playbook runs with sizing `large`
-- **THEN** the `kube-tracing` namespace holds a running trace store, OTLP collector and
-  instrumentation operator
-
-#### Scenario: Medium cluster
-- **WHEN** the playbook runs with sizing `medium`
-- **THEN** no `kube-tracing` namespace is created and Traefik, Argo CD, Grafana, Loki and
-  Prometheus are configured exactly as before this change
-
 ### Requirement: Single in-cluster OTLP endpoint
 The cluster SHALL expose one OTLP endpoint, reachable from every namespace through a
 ClusterIP service, accepting traces, metrics and logs over OTLP gRPC (port 4317) and OTLP
@@ -120,3 +105,13 @@ Tempo's NetworkPolicy SHALL permit ingress on TCP port 3200 from pods labeled wi
 #### Scenario: NextSRE traces tool queries Tempo
 - **WHEN** a pod in the `nextsre` namespace sends a TraceQL or trace lookup query to `tempo.kube-tracing.svc.cluster.local:3200`
 - **THEN** the request is accepted through the NetworkPolicy and receives trace data
+
+### Requirement: The tracing stack is always deployed
+The tracing stack SHALL be deployed on every cluster, and every tracing-related setting of
+the other components SHALL be on.
+
+#### Scenario: Any cluster
+- **WHEN** the playbook runs
+- **THEN** the `kube-tracing` namespace holds a running trace store, OTLP collector and
+  instrumentation operator, and Traefik, Argo CD, Grafana, Loki and Prometheus carry their
+  tracing settings

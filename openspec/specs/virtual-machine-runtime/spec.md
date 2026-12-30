@@ -89,17 +89,18 @@ status does not list the claim property sets.
 
 #### Scenario: Default settings
 
-- **WHEN** `virtualization_storage_profile` is not overridden
-- **THEN** the profile's spec is `ReadWriteMany`/`Block`, then `ReadWriteOnce`/`Block` and
-  `ReadWriteOnce`/`Filesystem`, clone strategy `csi-clone`, import-cron source format `pvc`
+- **WHEN** `virtualization_storage_class` and `virtualization_storage_profile` are not
+  overridden
+- **THEN** the profile of `local-path` has the claim property set `ReadWriteOnce`/`Filesystem`
+  only, clone strategy `copy`, import-cron source format `pvc`
 
 #### Scenario: Provisioner unknown to CDI
 
-- **GIVEN** a block StorageClass whose provisioner CDI does not recognise
+- **GIVEN** a StorageClass whose provisioner CDI does not recognise, and a
+  `virtualization_storage_profile` naming its claim property sets
 - **WHEN** the virtualization step completes
-- **THEN** the StorageProfile's spec holds those claim property sets and strategies, its
-  status lists them, and an image import into that class creates a `ReadWriteMany` Block
-  volume
+- **THEN** the StorageProfile's spec holds those claim property sets and strategies, and its
+  status lists them
 
 #### Scenario: Replay
 

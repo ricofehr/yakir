@@ -7,9 +7,9 @@ another. An operator can move from a span to its logs and metrics, and back, in 
 ## Requirements
 
 ### Requirement: Prometheus ingests pushed metrics
-On the `large` sizing, Prometheus SHALL accept metrics pushed over OTLP and over the
-remote-write protocol, from inside the cluster. OTLP resource attributes `service.name`,
-`service.namespace`, `k8s.namespace.name` and `k8s.pod.name` SHALL become labels.
+Prometheus SHALL accept metrics pushed over OTLP and over the remote-write protocol, from
+inside the cluster. OTLP resource attributes `service.name`, `service.namespace`,
+`k8s.namespace.name` and `k8s.pod.name` SHALL become labels.
 
 #### Scenario: OTLP metrics from the collector
 - **WHEN** the collector forwards an OTLP counter from service `litellm`
@@ -33,8 +33,7 @@ stays reachable there as before.
 - **THEN** the query is answered as before this change
 
 ### Requirement: Prometheus stores exemplars
-On the `large` sizing, Prometheus SHALL store exemplars, so a metric sample can carry the
-trace id that produced it.
+Prometheus SHALL store exemplars, so a metric sample can carry the trace id that produced it.
 
 #### Scenario: Span metric with exemplar
 - **WHEN** the trace store remote-writes a span-metrics histogram with exemplars
@@ -71,13 +70,3 @@ The Grafana Prometheus datasource SHALL link exemplars to the trace in Tempo.
 #### Scenario: Exemplar on a panel
 - **WHEN** a user enables exemplars on a span-metrics latency panel and clicks an exemplar
 - **THEN** Grafana opens the referenced trace in Tempo
-
-### Requirement: Correlation settings follow the sizing gate
-On `small` and `medium` sizings, the Prometheus server flags, the Prometheus and Loki
-datasources, and the Traefik, Argo CD, Grafana and Loki tracing settings SHALL remain
-exactly as before this change.
-
-#### Scenario: Medium cluster
-- **WHEN** the playbook runs with sizing `medium`
-- **THEN** the Prometheus datasource has no exemplar trace destination and Prometheus runs
-  without the OTLP and remote-write receivers

@@ -6,26 +6,17 @@ breaks login, boot or the host's other services.
 
 ## Requirements
 
-### Requirement: The VM profile is the default
-Without a profile the hardening SHALL apply the `vm` profile, which keeps the boot loader,
-interface naming, full SSH configuration and kernel parameters the VM paths use today.
-
-#### Scenario: libvirt deployment
-- **WHEN** `deploy-to-libvirt` runs
-- **THEN** the grub configuration, `sshd_config` and sysctl values are the ones rendered before this change
-
 ### Requirement: Bare-metal hardening leaves the boot setup alone
-With the `baremetal` profile the hardening SHALL NOT change the boot loader configuration,
-rename network interfaces or reboot the host.
+The hardening SHALL NOT change the boot loader configuration, rename network interfaces or
+reboot the host.
 
 #### Scenario: Boot configuration
 - **WHEN** the deployment runs
 - **THEN** `/etc/default/grub` is unchanged, interface names are unchanged and the host was not rebooted
 
 ### Requirement: SSH hardening keeps the host's access patterns
-With the `baremetal` profile SSH hardening SHALL be applied without replacing the main `sshd_config`: root
-login and password authentication are refused, while TCP port forwarding and IPv6
-listening keep working.
+SSH hardening SHALL be applied without replacing the main `sshd_config`: root login and
+password authentication are refused, while TCP port forwarding and IPv6 listening keep working.
 
 #### Scenario: Port forwarding
 - **WHEN** an operator runs `ssh -L 8001:127.0.0.1:8001` to the host after the deployment
@@ -40,10 +31,9 @@ listening keep working.
 - **THEN** the run fails, names the setting, and removes the drop-in so a later sshd restart still works
 
 ### Requirement: Kernel hardening keeps IPv6 and pod routing working
-With the `baremetal` profile kernel hardening SHALL leave IPv6 enabled with its router
-advertisement and address autoconfiguration, keep the kernel's own `pid_max`, and set
-reverse-path filtering to loose mode. The remaining hardening sysctls apply as on the VM
-paths.
+Kernel hardening SHALL leave IPv6 enabled with its router advertisement and address
+autoconfiguration, keep the kernel's own `pid_max`, and set reverse-path filtering to loose
+mode. Every other hardening sysctl it applied before this change SHALL keep its value.
 
 #### Scenario: IPv6 listener
 - **WHEN** a service on the host listens on `[::]:443`
@@ -53,26 +43,52 @@ paths.
 - **WHEN** containers and host applications together run more than 65536 threads
 - **THEN** new threads are still created
 
+#### Scenario: Same sysctls as before
+- **WHEN** the hardening replays on a node built before this change
+- **THEN** no sysctl task reports a change
+
 ### Requirement: PAM rules apply only where their module exists
-On every profile each PAM rule SHALL be written only when the host provides the module it
-references. A rule whose module is missing SHALL be skipped and reported, never written.
+Each PAM rule SHALL be written only when the host provides the module it references. A rule
+whose module is missing SHALL be skipped and reported, never written.
 
 #### Scenario: Module missing on a recent Ubuntu
 - **WHEN** the host has no `pam_tally.so`
 - **THEN** no rule referencing it is written, console login still works, and the run reports the skipped rule
 
 #### Scenario: Module present
-- **WHEN** a VM provides `pam_unix.so`
-- **THEN** the password hashing rule is written as before
+- **WHEN** the host provides the module a rule references
+- **THEN** the rule is written
 
 #### Scenario: Blocks of the host's owner
-- **WHEN** a bare-metal host has a PAM block written by its owner's own Ansible
+- **WHEN** the host has a PAM block written by its owner's own Ansible
 - **THEN** the run leaves it untouched
 
 ### Requirement: Bare metal keeps sudo, su and password hashing
-With the `baremetal` profile the hardening SHALL NOT restrict `sudo` and `su` to the wheel
-group, and SHALL NOT change the host's password hashing.
+The hardening SHALL NOT restrict `sudo` and `su` to the wheel group, and SHALL NOT change the
+host's password hashing.
 
 #### Scenario: Password sudo
 - **WHEN** an account with password `sudo` rights runs `sudo` after the deployment
 - **THEN** it is still allowed
+
+### Requirement: Key-based SSH login keeps working for the host's users
+The hardening SHALL NOT restrict which users, addresses or networks may log in over SSH: it
+SHALL NOT set `AllowUsers`, `AllowGroups`, `DenyUsers`, `DenyGroups`, `ListenAddress`, `Port`
+or `AuthorizedKeysFile`, SHALL NOT add a `Match` block, and SHALL NOT add, change or remove the
+host's firewall rules for the SSH port. Public-key authentication SHALL stay on, and the
+drop-in SHALL keep offering ciphers, MACs and key exchanges that current OpenSSH clients
+negotiate.
+
+#### Scenario: Key login from an allowed network
+- **WHEN** a host user whose public key is in its `authorized_keys` connects from a network the
+  host's firewall admits for SSH, after the deployment
+- **THEN** the login succeeds with that key, as it did before the deployment
+
+#### Scenario: Replay on a hardened host
+- **WHEN** the hardening replays on a host built before this change
+- **THEN** the sshd drop-in task reports no change, `sshd -T` prints the same settings as
+  before, and sshd is not restarted
+
+#### Scenario: Firewall rules for SSH
+- **WHEN** the host's ufw admits SSH from a set of networks
+- **THEN** after the deployment exactly the same SSH rules exist

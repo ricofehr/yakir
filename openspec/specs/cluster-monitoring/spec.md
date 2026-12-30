@@ -53,7 +53,7 @@ volume; the pod's `fsGroup` and the volume's own permissions give Grafana write 
 - **THEN** the new pod becomes Ready without an init container failing on those directories
 
 #### Scenario: Fresh volume
-- **WHEN** Grafana starts on a new, empty data volume (local-path or Rook block)
+- **WHEN** Grafana starts on a new, empty `local-path` data volume
 - **THEN** Grafana can write to it and becomes Ready
 
 ### Requirement: node_exporter collects GPU metrics on a GPU cluster

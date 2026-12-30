@@ -73,7 +73,7 @@ fail rather than fall back to the pod CIDR.
 
 ### Requirement: The range given to the platform is an operator input
 
-With cloud-in-k8s on and Cilium as the CNI, `deploy-to-libvirt` SHALL require
+With cloud-in-k8s on and Cilium as the CNI, `deploy-to-baremetal` SHALL require
 `--reserved-pod-range`, the `/16` of pod addresses given to the cloud-in-k8s platform in its
 `compute.reservedRanges`, and SHALL pass it as `cni_cilium_reserved_pod_range`, unless
 `--no-pod-range-check` turns the guard off. The value SHALL NOT be derived from Cilium's pool.
@@ -81,18 +81,18 @@ Both flags SHALL be refused without `--cloud-in-k8s` and `-c cilium`.
 
 #### Scenario: Flag given
 
-- **WHEN** `deploy-to-libvirt` runs with `--cloud-in-k8s -c cilium --reserved-pod-range 10.244.0.0/16`
+- **WHEN** `deploy-to-baremetal` runs with `--cloud-in-k8s -c cilium --reserved-pod-range 10.244.0.0/16`
 - **THEN** the playbook gets `cni_cilium_reserved_pod_range=10.244.0.0/16`
 
 #### Scenario: Flag without cloud-in-k8s
 
-- **WHEN** `deploy-to-libvirt` runs with `--reserved-pod-range` or `--no-pod-range-check`,
+- **WHEN** `deploy-to-baremetal` runs with `--reserved-pod-range` or `--no-pod-range-check`,
   and without `--cloud-in-k8s` or with another CNI than Cilium
-- **THEN** it stops before building anything
+- **THEN** it stops before the playbook runs
 
 #### Scenario: Nodes spanning several /16s
 
-- **WHEN** `deploy-to-libvirt` runs with `--cloud-in-k8s -c cilium --no-pod-range-check`
+- **WHEN** `deploy-to-baremetal` runs with `--cloud-in-k8s -c cilium --no-pod-range-check`
 - **THEN** the playbook gets `cni_cilium_check_reserved_pod_range=false` and the guard does
   not run; given together with `--reserved-pod-range`, the script stops
 
@@ -119,9 +119,9 @@ is checked. The README SHALL give the same check as a `kubectl` command in the r
 
 #### Scenario: Range not given
 
-- **WHEN** `deploy-to-libvirt` runs with `--cloud-in-k8s -c cilium` and no
+- **WHEN** `deploy-to-baremetal` runs with `--cloud-in-k8s -c cilium` and no
   `--reserved-pod-range`, or with a value that is not a `/16`
-- **THEN** it stops before building anything, and the `cni` role fails the same way when
+- **THEN** it stops before the playbook runs, and the `cni` role fails the same way when
   the variable is empty
 
 #### Scenario: Nothing to check
