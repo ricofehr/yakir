@@ -11,15 +11,21 @@
   loop_control:
     label: "{{ item.name }}={{ item.value }}"
 
+- name: Look for /etc/sysctl.conf
+  ansible.builtin.stat:
+    path: /etc/sysctl.conf
+    follow: true
+    get_checksum: false
+  register: linux_hardening_sysctl_conf
+
+# One pass over every legacy line, so a change leaves a single backup.
 - name: Remove the hardening lines earlier versions left in /etc/sysctl.conf
   become: true
-  ansible.builtin.lineinfile:
+  ansible.builtin.replace:
     path: /etc/sysctl.conf
+    regexp: "{{ linux_hardening_legacy_sysctl_conf_regexp }}"
+    replace: ""
     backup: true
-    regexp: '^\s*{{ item.name | regex_escape }}\s*=\s*{{ item.value | string | regex_escape }}\s*$'
-    state: absent
-  loop: "{{ linux_hardening_legacy_sysctl_conf }}"
-  loop_control:
-    label: "{{ item.name }}={{ item.value }}"
+  when: linux_hardening_sysctl_conf.stat.exists and linux_hardening_sysctl_conf.stat.isreg
 
 ...

@@ -8,7 +8,7 @@
   Verify by rendering the vars with `-e cni_plugin=cilium` and `-e cni_plugin=calico` (`ansible -m debug`).
 - [x] 1.2 `linux_hardening/tasks/kernel.yml`:
   - the sysctl loop writes `sysctl_file` (the new file);
-  - a `lineinfile` `state: absent` loop removes each exact legacy line from `/etc/sysctl.conf`.
+  - one `replace` pass (guarded by a `stat`) removes every exact legacy line from `/etc/sysctl.conf`, with one backup.
 
   Verify: ansible-lint is clean.
 - [x] 1.3 Remove the swappiness task from `base/tasks/attributes.yml` and the IPv4 forwarding task from `crio/tasks/main.yml`. Verify: `grep -rn "ansible.posix.sysctl" ansible/roles` lists only `linux_hardening` and `k8s`.
@@ -17,7 +17,7 @@
 
 - [x] 2.1 `k8s/tasks/prerequisites.yml`:
   - the `net.bridge.*` task writes `/etc/sysctl.d/60-yakir-bridge.conf`;
-  - a `lineinfile` `state: absent` loop removes `<key>=1` for both keys from `/etc/sysctl.conf`.
+  - one `replace` pass (guarded by a `stat`) removes `<key>=1` for both keys from `/etc/sysctl.conf`, with one backup.
 
   Verify: ansible-lint is clean.
 
@@ -28,6 +28,7 @@
   - reset list: the two new files.
 - [x] 3.2 `CHANGELOG/unreleased.md`: a `### Bug Fix` bullet
 - [x] 3.3 `cd ansible && ansible-lint` (production) and `ansible-playbook --syntax-check` pass; `openspec validate persistent-sysctls --strict` passes; the personal-data scan of the diff is clean
+- [x] 3.4 The rendered removal regexes, run against a sample file, keep the owner's lines (`vm.swappiness=10`, commented lines, trailing comments, other values) and remove only yakir's exact lines
 
 ## 4. Live check (after merge, with the owner's go)
 
