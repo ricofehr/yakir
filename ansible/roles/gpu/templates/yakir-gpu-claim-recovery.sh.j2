@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+#
+# Deletes the pods of this node whose GPU claim points at CDI devices the
+# container runtime cannot resolve (devices renamed or claim specs lost at a
+# reboot): their controller recreates them with a new claim. Runs with the
+# node's own kubelet credentials, which only reach the pods bound to it.
+set -euo pipefail
+
+readonly NODE_NAME="{{ gpu_recovery_node }}"
+readonly NODE_KUBECONFIG="{{ gpu_recovery_kubeconfig }}"
+readonly MIN_AGE_SECONDS="{{ gpu_recovery_min_age_seconds }}"
+readonly CDI_ERROR="{{ gpu_recovery_cdi_error }}"
+
+node_kubectl() {
+  kubectl --kubeconfig "${NODE_KUBECONFIG}" --request-timeout=30s "$@"
+}
+
+# Pods owned by a controller, holding a claim, older than the age floor, with a
+# container waiting on CreateContainerError for unresolvable CDI devices.
+stale_gpu_pods() {
+  node_kubectl get pods --all-namespaces \
+    --field-selector "spec.nodeName=${NODE_NAME}" --output json |
+    jq --raw-output --argjson min_age "${MIN_AGE_SECONDS}" --arg cdi_error "${CDI_ERROR}" '
+      .items[]
+      | select(.metadata.deletionTimestamp == null)
+      | select((.spec.resourceClaims // []) | length > 0)
+      | select(any(.metadata.ownerReferences[]?; .controller == true))
+      | select(now - (.metadata.creationTimestamp | fromdateiso8601) > $min_age)
+      | select(any((.status.initContainerStatuses // [])[], (.status.containerStatuses // [])[];
+          .state.waiting.reason == "CreateContainerError"
+          and ((.state.waiting.message // "") | contains($cdi_error))))
+      | "\(.metadata.namespace) \(.metadata.name)"'
+}
+
+main() {
+  local pods namespace name
+  pods="$(stale_gpu_pods)"
+  while read -r namespace name; do
+    [[ -n "${name:-}" ]] || continue
+    echo "Deleting pod ${namespace}/${name}: its GPU claim points at CDI devices the runtime cannot resolve"
+    node_kubectl --namespace "${namespace}" delete pod "${name}" --wait=false --ignore-not-found
+  done <<<"${pods}"
+}
+
+main "$@"
