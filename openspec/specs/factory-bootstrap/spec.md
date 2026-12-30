@@ -20,12 +20,12 @@ the GitHub runners are enabled. Its cluster-resource whitelist SHALL admit
 
 ### Requirement: Retired credentials are no longer seeded
 The gitops role SHALL NOT create the `ai-devpods` namespace, the OVH DNS-01 credential or
-the GitHub App credential, and `deploy-to-libvirt` SHALL NOT accept the flags that supplied
+the GitHub App credential, and `deploy-to-baremetal` SHALL NOT accept the flags that supplied
 the last two.
 
 #### Scenario: An old flag is passed
-- **WHEN** `deploy-to-libvirt` is called with `--ovh-credentials-file` or `--github-app-key`
-- **THEN** it rejects the unknown option before terraform runs
+- **WHEN** `deploy-to-baremetal` is called with `--ovh-credentials-file` or `--github-app-key`
+- **THEN** it rejects the unknown option before the playbook runs
 
 ### Requirement: Argo CD picks up a commit within a minute
 Argo CD SHALL poll the factory repository every 60 seconds.
@@ -33,14 +33,6 @@ Argo CD SHALL poll the factory repository every 60 seconds.
 #### Scenario: A merge on main
 - **WHEN** a commit lands on the tracked branch
 - **THEN** the affected applications reconcile against it within about a minute, without a manual refresh
-
-### Requirement: The API proxy is not on the network
-The k8s role SHALL run `kubectl proxy` on the managers bound to the loopback only, and SHALL
-restart it when its unit changes.
-
-#### Scenario: A LAN client calls the proxy port
-- **WHEN** a host on the LAN requests `http://<manager>:8001/version`
-- **THEN** the connection is refused
 
 ### Requirement: The root project admits the cloud-in-k8s platform's namespace on request
 When the cloud-in-k8s prerequisites switch is on, the ai-factory AppProject SHALL list

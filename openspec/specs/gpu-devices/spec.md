@@ -6,23 +6,6 @@ workload claims them by DeviceClass instead of host paths, privileged mode or PC
 
 ## Requirements
 
-### Requirement: GPU support is a bare-metal switch, off by default
-`deploy-to-baremetal` SHALL accept `--gpu`, which turns GPU support on. Without it, and on
-every other deployment path, the GPU role SHALL NOT run. Turning the switch off on a live
-cluster SHALL NOT uninstall anything; removal is the documented revert procedure.
-
-#### Scenario: Deploying without the switch
-- **WHEN** a new cluster is deployed without `--gpu`
-- **THEN** there is no `kube-amd-gpu` namespace, no DRA driver release and no `gpu.amd.com` DeviceClass
-
-#### Scenario: The small sizing
-- **WHEN** `deploy-to-baremetal` is called with `--gpu` and `--sizing small`
-- **THEN** it refuses the combination before Ansible runs, as the small sizing has no monitoring
-
-#### Scenario: The libvirt path
-- **WHEN** `deploy-to-libvirt` is called with `--gpu`
-- **THEN** it prints its usage and exits before terraform runs
-
 ### Requirement: Prechecks run before anything is installed
 With the switch on, the GPU role SHALL first check that the cluster serves the
 `resource.k8s.io/v1` API, that every node has the amdgpu kernel driver loaded, and that cri-o
@@ -79,3 +62,12 @@ A replay of the GPU role on a node where it already ran SHALL report no change.
 #### Scenario: Second run
 - **WHEN** `deploy-to-baremetal --gpu --ansible-tags gpu` runs twice
 - **THEN** the second run reports `changed=0` for the role's tasks
+
+### Requirement: GPU support is a switch, off by default
+`deploy-to-baremetal` SHALL accept `--gpu`, which turns GPU support on. Without it the GPU role
+SHALL NOT run. Turning the switch off on a live cluster SHALL NOT uninstall anything; removal
+is the documented revert procedure.
+
+#### Scenario: Deploying without the switch
+- **WHEN** a new cluster is deployed without `--gpu`
+- **THEN** there is no `kube-amd-gpu` namespace, no DRA driver release and no `gpu.amd.com` DeviceClass

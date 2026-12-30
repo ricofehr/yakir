@@ -8,9 +8,9 @@ provisioning VMs and without breaking the services the host already runs.
 
 ### Requirement: The deploy script targets one existing host
 `deploy-to-baremetal` SHALL install the cluster on the host given by `--host-ip` without
-provisioning anything, using an inventory of that single host as manager, leader and only
-node. It SHALL accept the same CNI, domain, mirror, cert-issuer, backup, gitops and
-`--ansible-tags` options as `deploy-to-libvirt`.
+provisioning anything, using an inventory of that host as manager, leader and only node. It is
+the only deployment path: there is no sizing, and it SHALL reject `--sizing` as an unknown
+option before anything runs.
 
 #### Scenario: Plain install
 - **WHEN** an operator runs `deploy-to-baremetal --host-ip 192.0.2.10 --ingress-ip 192.0.2.250 --ingress-interface br0`
@@ -19,6 +19,10 @@ node. It SHALL accept the same CNI, domain, mirror, cert-issuer, backup, gitops 
 #### Scenario: Roles replayed on a live node
 - **WHEN** the operator adds `--ansible-tags monitoring`
 - **THEN** only the tagged roles run on the host
+
+#### Scenario: A removed sizing flag
+- **WHEN** the operator adds `--sizing large`
+- **THEN** the script prints its usage and exits before the playbook runs
 
 ### Requirement: The node keeps the host's hostname
 The inventory host and the Kubernetes node SHALL be named after the target's current
@@ -50,12 +54,12 @@ not an IPv4 CIDR. It exits before the playbook runs.
 - **THEN** the script says the ingress address must be a second address and exits
 
 ### Requirement: Defaults are documentation values
-Without flags, every address default SHALL be an RFC 5737 documentation address, the
-sizing SHALL be `large` and the local-path directory SHALL be `/opt/k8s-pvs`.
+Without flags, every address default SHALL be an RFC 5737 documentation address and the
+local-path directory SHALL be `/opt/k8s-pvs`.
 
 #### Scenario: Help output
 - **WHEN** an operator runs `deploy-to-baremetal -h`
-- **THEN** the defaults shown are in `192.0.2.0/24`, `large` and `/opt/k8s-pvs`
+- **THEN** the defaults shown are in `192.0.2.0/24` and `/opt/k8s-pvs`, and no sizing is listed
 
 ### Requirement: The ingress address is added without disrupting the interface
 The deployment SHALL configure the ingress address on the given interface persistently,
@@ -91,18 +95,10 @@ deployed.
 - **WHEN** the admin kubeconfig is used from another machine
 - **THEN** it reaches the API at the ingress address
 
-### Requirement: The VM paths keep listening on every address
-On the Vagrant and libvirt paths HAProxy SHALL keep binding all addresses and keepalived
-SHALL keep floating the control-plane address.
-
-#### Scenario: libvirt deployment
-- **WHEN** `deploy-to-libvirt` runs
-- **THEN** HAProxy binds `*:80` and `*:443`, and keepalived is deployed on the managers
-
 ### Requirement: Local-path is the default storage
-On bare metal the default StorageClass SHALL be `local-path`, storing volumes under the
-configured directory. Rook-Ceph SHALL NOT be deployed, and the monitoring, logging and
-tracing volumes SHALL use `local-path`.
+The default and only provisioned StorageClass SHALL be `local-path`, storing volumes under the
+configured directory. Rook-Ceph SHALL NOT be deployed, and every role that claims a volume
+(monitoring, logging, tracing, CDI) SHALL default to `local-path`.
 
 #### Scenario: Claim without a class
 - **WHEN** a PVC names no StorageClass
@@ -122,7 +118,9 @@ directory is not a mountpoint.
 
 ### Requirement: The only node schedules workloads
 When the cluster has no worker node, the control-plane node SHALL carry no `NoSchedule`
-taint, on the first run and on every re-run.
+taint, on the first run and on every re-run. Once the inventory has a worker, the deployment
+SHALL no longer remove that taint; putting it back on a control plane that was made
+schedulable before is left to the change that adds workers.
 
 #### Scenario: Ordinary workload
 - **WHEN** a Deployment without tolerations is created
@@ -132,25 +130,16 @@ taint, on the first run and on every re-run.
 - **WHEN** someone re-adds the control-plane taint and the deployment runs again
 - **THEN** the taint is removed
 
+#### Scenario: Cluster with a worker
+- **WHEN** the inventory's `nodes` group holds a host
+- **THEN** the control plane is not made schedulable by the deployment
+
 ### Requirement: No unauthenticated API proxy on the host
-On bare metal the deployment SHALL NOT run a `kubectl proxy` service on the host.
+The deployment SHALL NOT run a `kubectl proxy` service on any node.
 
 #### Scenario: Loopback port
 - **WHEN** the deployment completes
 - **THEN** no `kubeproxy` unit runs and port 8001 is left to the host's own services
-
-### Requirement: The large component set is the default
-The `baremetal` sizing SHALL deploy what the `large` sizing deploys (monitoring, log
-collection, tracing) unless the operator selects `medium` or `small`, which apply the same
-gates as their VM counterparts.
-
-#### Scenario: Default sizing
-- **WHEN** no `--sizing` is given
-- **THEN** monitoring, logcollect and tracing are deployed
-
-#### Scenario: Smaller set
-- **WHEN** `--sizing small` is given
-- **THEN** monitoring, logcollect and tracing are skipped
 
 ### Requirement: Pod addresses stay inside the opened range
 On bare metal every CNI plugin SHALL give pods addresses from the cluster's pod CIDR
@@ -161,22 +150,9 @@ On bare metal every CNI plugin SHALL give pods addresses from the cluster's pod 
 - **THEN** every pod address is inside `global_k8s_pod_cidr`
 - **AND** the ufw pod rules name that range
 
-### Requirement: CDI provisions on local-path
-With the cloud-in-k8s prerequisites on bare metal, CDI's StorageProfile for the default
-StorageClass SHALL claim `ReadWriteOnce` Filesystem volumes and clone by copy; the VM paths
-SHALL keep the Rook RBD profile.
-
-#### Scenario: Bare-metal profile
-- **WHEN** the `virtualization` role runs on bare metal
-- **THEN** the StorageProfile of `local-path` lists only `ReadWriteOnce` Filesystem and clone strategy `copy`
-
-#### Scenario: VM profile
-- **WHEN** the `virtualization` role runs on a VM path
-- **THEN** the StorageProfile is the Rook RBD one, unchanged
-
 ### Requirement: cloud-in-k8s prerequisites are available on bare metal
-`deploy-to-baremetal` SHALL accept `--cloud-in-k8s` and the NAT external-network flags with
-the same checks as `deploy-to-libvirt`, require the host and ingress addresses to be in the
+`deploy-to-baremetal` SHALL accept `--cloud-in-k8s` and the NAT external-network flags,
+check them before the playbook runs, require the host and ingress addresses to be in the
 NAT network, and attach the NAT gateways through the ingress interface. When ufw is active,
 Kube-OVN's join network SHALL be admitted to the host.
 
@@ -335,9 +311,9 @@ whose pods may not share a node SHALL roll out without needing a second node.
 - **THEN** the new pod replaces the old one without staying Pending
 
 ### Requirement: The node has room for its pods' inotify watchers
-Every node, VM clusters included, SHALL allow `k8s_inotify_max_user_instances` (default 8192)
-inotify instances per user, persisted across reboots, so that
-containers running as root do not exhaust the kernel default of 128 together.
+Every node SHALL allow `k8s_inotify_max_user_instances` (default 8192) inotify instances per
+user, persisted across reboots, so that containers running as root do not exhaust the kernel
+default of 128 together.
 
 #### Scenario: Node built with the kernel default
 - **WHEN** the deployment runs on a node whose `fs.inotify.max_user_instances` is 128
@@ -374,48 +350,6 @@ path to the ingress through NodePorts. Rules already in place SHALL be kept.
 - **WHEN** ufw is not active on the host
 - **THEN** no firewall rule is added
 
-### Requirement: The node registers its host address
-Every node, VM clusters included, SHALL register with the cluster under the address the deployment reaches it on
-(`--host-ip` on bare metal), whatever other addresses its interfaces carry and in whatever order they appear at
-boot, so that the ingress address, a VIP or a NAT address never becomes the node's InternalIP. The setting SHALL
-persist across reboots and SHALL be in place before the node first joins the cluster.
-
-#### Scenario: Fresh bare-metal install
-- **WHEN** `deploy-to-baremetal --host-ip 192.0.2.10 --ingress-ip 192.0.2.250` builds the cluster
-- **THEN** the node's InternalIP is `192.0.2.10` from its first registration
-
-#### Scenario: Reboot with the ingress address configured first
-- **WHEN** the host reboots and the ingress address is on the interface before the host address
-- **THEN** the node's InternalIP is still the host address
-
-#### Scenario: VM node with a second address on its interface
-- **WHEN** a VM cluster node reached at `192.0.2.20` also carries a NAT address or the keepalived VIP
-- **THEN** its InternalIP is `192.0.2.20`
-
-#### Scenario: Running node registered with another address
-- **WHEN** the deployment runs on a live node whose InternalIP is not its host address
-- **THEN** the kubelet restarts once and the node's InternalIP becomes the host address
-
-#### Scenario: Replay
-- **WHEN** it runs again on a node already registered with its host address
-- **THEN** the task reports no change and the kubelet is not restarted
-
-### Requirement: Cilium runs one operator replica on the single node
-
-On bare metal, the deployment SHALL run the Cilium operator with one replica, since its
-replicas cannot share a node; the VM paths SHALL keep two.
-
-#### Scenario: Bare-metal deployment
-
-- **WHEN** the `cni` role deploys Cilium on bare metal
-- **THEN** the operator Deployment has one replica, every Cilium pod becomes Ready and the
-  readiness wait passes
-
-#### Scenario: VM deployment
-
-- **WHEN** the `cni` role deploys Cilium on a VM cluster
-- **THEN** the operator Deployment keeps two replicas
-
 ### Requirement: A pod cannot exhaust the node's processes
 The kubelet SHALL limit every pod to `k8s_pod_pids_limit` processes and threads (default 4096),
 on a fresh install and on a running node, and the limit SHALL survive a `kubeadm upgrade`. Pods
@@ -434,3 +368,79 @@ created before the limit was set keep none until they are recreated.
 #### Scenario: Replay
 - **WHEN** it runs again with the limit in place
 - **THEN** nothing changes and the kubelet is not restarted
+
+### Requirement: The Cilium operator replica count follows the node count
+The deployment SHALL run the Cilium operator with one replica when the cluster has a single
+node, since its replicas cannot share a node, and with two replicas once the cluster has more
+than one node.
+
+#### Scenario: Single node
+- **WHEN** the `cni` role deploys Cilium on a cluster of one node
+- **THEN** the operator Deployment has one replica, every Cilium pod becomes Ready and the
+  readiness wait passes
+
+#### Scenario: Several nodes
+- **WHEN** the inventory holds a manager and a worker
+- **THEN** the operator Deployment has two replicas
+
+### Requirement: Each node registers its host address
+Every node SHALL register with the cluster under the address the deployment reaches it on
+(`--host-ip` for the first node), whatever other addresses its interfaces carry and in
+whatever order they appear at boot, so that the ingress address or a NAT address never becomes
+the node's InternalIP. The setting SHALL persist across reboots and SHALL be in place before
+the node first joins the cluster.
+
+#### Scenario: Fresh bare-metal install
+- **WHEN** `deploy-to-baremetal --host-ip 192.0.2.10 --ingress-ip 192.0.2.250` builds the cluster
+- **THEN** the node's InternalIP is `192.0.2.10` from its first registration
+
+#### Scenario: Reboot with the ingress address configured first
+- **WHEN** the host reboots and the ingress address is on the interface before the host address
+- **THEN** the node's InternalIP is still the host address
+
+#### Scenario: Running node registered with another address
+- **WHEN** the deployment runs on a live node whose InternalIP is not its host address
+- **THEN** the kubelet restarts once and the node's InternalIP becomes the host address
+
+#### Scenario: Replay
+- **WHEN** it runs again on a node already registered with its host address
+- **THEN** the task reports no change and the kubelet is not restarted
+
+### Requirement: CDI claims local-path volumes
+With the cloud-in-k8s prerequisites on, CDI's StorageProfile for the default StorageClass
+SHALL claim `ReadWriteOnce` Filesystem volumes and clone by copy.
+
+#### Scenario: Bare-metal profile
+- **WHEN** the `virtualization` role runs
+- **THEN** the StorageProfile of `local-path` lists only `ReadWriteOnce` Filesystem and clone strategy `copy`
+
+### Requirement: monitoring, log collection and tracing are always deployed
+The deployment SHALL deploy the monitoring, log-collection and tracing stacks on every
+cluster, with the tracing settings of Traefik, Argo CD, Grafana, Loki and Prometheus on.
+No flag or sizing turns them off.
+
+#### Scenario: Default deployment
+- **WHEN** `deploy-to-baremetal` builds a cluster
+- **THEN** `kube-monitoring`, `kube-logcollect` and `kube-tracing` hold running stacks
+
+### Requirement: The cluster's topology comes from the inventory
+The managers and workers SHALL be the hosts of the inventory's `managers` and `nodes` groups,
+each addressed by its `ansible_host`, the first manager initialising the control plane and the
+others joining it. No generated variables file describes the topology. Only the first
+manager SHALL take the ingress address, check its ports, open it in the firewall and run
+HAProxy, so that a single host answers on that address.
+
+#### Scenario: The generated inventory
+- **WHEN** `deploy-to-baremetal` runs
+- **THEN** its inventory holds the host in `managers` and `leader`, the `nodes` group is empty,
+  and the cluster has that one node
+
+#### Scenario: Replay on the live node
+- **WHEN** the deployment replays on a node built before this change
+- **THEN** the managers, the first manager's name and address, and the certificate SANs are
+  the same as before
+
+#### Scenario: A second host in the inventory
+- **WHEN** the inventory holds a host besides the first manager
+- **THEN** that host does not get the ingress address, its port checks, its firewall rules or
+  HAProxy
