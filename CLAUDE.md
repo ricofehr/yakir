@@ -70,7 +70,8 @@ gets hard to reason about.
 not a preference:
 
 1. **managers + nodes** — `baremetal_host` (first, so its checks fail before
-   anything changes), `internal_repos`, `base`, `linux_hardening`, `crio`
+   anything changes), `internal_repos`, `host_prerequisites` (before any apt
+   cache update or sysctl reload), `base`, `linux_hardening`, `crio`
 2. **managers**, `serial: 1` — `helm`, `k8s`, `haproxy`
 3. **nodes** — `k8s` (worker tag)
 4. **leader** — `cni`, `csi`, `postinstall`, `ingress`, `cert_manager`,

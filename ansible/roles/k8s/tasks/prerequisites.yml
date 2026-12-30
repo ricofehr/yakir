@@ -26,6 +26,7 @@
   community.general.modprobe:
     name: br_netfilter
     state: present
+    persistent: present
 
 - name: Set br_netfilter parameters
   become: true

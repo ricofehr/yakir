@@ -18,22 +18,8 @@
 - name: Get cri-o packages list
   ansible.builtin.include_vars: "packages.yml"
 
-- name: Ensure keyring folder is here
-  become: true
-  ansible.builtin.file:
-    path: /usr/share/keyrings
-    state: directory
-    mode: '0755'
-
 - name: Add the cri-o repository signing key
-  ansible.builtin.include_role:
-    name: base
-    tasks_from: apt_keyring
-  vars:
-    base_apt_keyring_name: cri-o
-    base_apt_keyring_url: "{{ crio_repo_url }}/v{{ crio_version }}/deb/Release.key"
-    base_apt_keyring_path: "{{ crio_keyring_key_path }}"
-    base_apt_keyring_fingerprint: "{{ crio_signing_key_fingerprint }}"
+  ansible.builtin.import_tasks: apt_keyring.yml
 
 - name: Add CRI-O repository
   become: true

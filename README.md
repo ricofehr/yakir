@@ -23,28 +23,29 @@ yakir/
             +---topology    The cluster's managers and workers, read from the inventory groups
     +---collections/        Folder where collections are downloaded from ansible-galaxy command
     +---roles/              Ansible roles folder
-        +---baremetal_host  Checks the shared host, adds the ingress address, opens ufw for the cluster, raises the host slices' CPU weight
-        +---backup          Deploy velero chart helm, install velero cli command on manager1, and configure a daily backup which post on external S3 bucket
-        +---base            Prerequisites for the Linux OS : locale, swap usage, system packages
-        +---bench           Launch, display, and save a kube-bench analysis
-        +---cert_manager    Deploy certificate-manager helm chart and define Issuers for both letsencrypt and autosigned type
-        +---cni             Manage network plugins for Kubernetes : Flannel, Cilium, Calico
-        +---crio            Manage container engine installation and the default AppArmor profile of containers
-        +---csi             Deploy local-path, the default StorageClass
-        +---gitops          Deploy Argo CD and the CloudNativePG operator, and register the ai-factory root application (skipped unless --gitops-repo is set)
-        +---haproxy         Install and configure haproxy on the control plane : expose 80/443 on the ingress address and route traffic to the ingress controller
-        +---helm            Install helm command and add global helm repositories
-        +---ingress         Deploy the traefik ingress controller on Kubernetes
-        +---internal_repos  Configure internal repositories for pypi and apt mirroring requirements
-        +---k8s             Install and configure a Kubernetes deployment with Kubeadm
-        +---linux_hardening Apply hardening rules for linux kernel, pam logins, and ssh, all safe for a shared host
-        +---logcollect      Deploy loki and fluentbit helm charts, and configure fluentbit to ship kubernetes logs to loki (browsed from the grafana deployed by the monitoring role)
-        +---monitoring      Deploy prometheus and grafana helm charts, and import grafana dashboard for kubernetes metrics
-        +---opa             Install Gatekeeper and define some open policy rules
-        +---postinstall     Some validations and post-config topics after Kubernetes deployment
-        +---reflector       Deploy emberstack reflector, which mirrors an annotated configmap or secret into the other namespaces that need it
-        +---reloader        Deploy stakater reloader, which rolls the annotated workloads when a configmap or a secret they reference changes
-        +---tracing         Deploy tempo, the OpenTelemetry collector and operator, and link traces to the loki logs and prometheus metrics in grafana
+        +---backup              Deploy velero chart helm, install velero cli command on manager1, and configure a daily backup which post on external S3 bucket
+        +---baremetal_host      Checks the shared host, adds the ingress address, opens ufw for the cluster, raises the host slices' CPU weight
+        +---base                Prerequisites for the Linux OS : locale, swap usage, system packages
+        +---bench               Launch, display, and save a kube-bench analysis
+        +---cert_manager        Deploy certificate-manager helm chart and define Issuers for both letsencrypt and autosigned type
+        +---cni                 Manage network plugins for Kubernetes : Flannel, Cilium, Calico
+        +---crio                Manage container engine installation and the default AppArmor profile of containers
+        +---csi                 Deploy local-path, the default StorageClass
+        +---gitops              Deploy Argo CD and the CloudNativePG operator, and register the ai-factory root application (skipped unless --gitops-repo is set)
+        +---haproxy             Install and configure haproxy on the control plane : expose 80/443 on the ingress address and route traffic to the ingress controller
+        +---helm                Install helm command and add global helm repositories
+        +---host_prerequisites  Before anything touches apt or sysctl: load br_netfilter (now and at boot), and rebuild the cri-o, Kubernetes and Helm keyrings from upstream, so neither blocks a replay
+        +---ingress             Deploy the traefik ingress controller on Kubernetes
+        +---internal_repos      Configure internal repositories for pypi and apt mirroring requirements
+        +---k8s                 Install and configure a Kubernetes deployment with Kubeadm
+        +---linux_hardening     Apply hardening rules for linux kernel, pam logins, and ssh, all safe for a shared host
+        +---logcollect          Deploy loki and fluentbit helm charts, and configure fluentbit to ship kubernetes logs to loki (browsed from the grafana deployed by the monitoring role)
+        +---monitoring          Deploy prometheus and grafana helm charts, and import grafana dashboard for kubernetes metrics
+        +---opa                 Install Gatekeeper and define some open policy rules
+        +---postinstall         Some validations and post-config topics after Kubernetes deployment
+        +---reflector           Deploy emberstack reflector, which mirrors an annotated configmap or secret into the other namespaces that need it
+        +---reloader            Deploy stakater reloader, which rolls the annotated workloads when a configmap or a secret they reference changes
+        +---tracing             Deploy tempo, the OpenTelemetry collector and operator, and link traces to the loki logs and prometheus metrics in grafana
     +---baremetalinventory  File created by the deployment script : used by ansible-playbook to scope the infra
     +---requirements.yml    Collections dependencies, to install in collections folder (ansible-galaxy command is executed by the deployment script)
 deploy-lib.sh               Address checks of deploy-to-baremetal
@@ -321,7 +322,7 @@ them afterwards needs a rebuild.
 
 A failed run is reset with `kubeadm reset`, then removing `/etc/netplan/60-yakir-ingress.yaml`
 (`netplan generate`, then `ip addr del` of the ingress address), the two `50-yakir-cpu.conf`
-slice drop-ins, the `50-yakir-local-path.conf` drop-ins of `kubelet.service` and `crio.service`, `/etc/ssh/sshd_config.d/10-yakir.conf`, the `yakir` ufw rules
+slice drop-ins, the `50-yakir-local-path.conf` drop-ins of `kubelet.service` and `crio.service`, `/etc/ssh/sshd_config.d/10-yakir.conf`, `/etc/modules-load.d/br_netfilter.conf`, the `yakir` ufw rules
 (`ufw status numbered`) and the `YAKIR` PAM blocks, before running again.
 
 ## Backup
