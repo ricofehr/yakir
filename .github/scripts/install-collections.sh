@@ -48,16 +48,31 @@ check_fallback_table() {
   return "$status"
 }
 
+# Prints the commit refs/tags/<version> points to (the peeled line of an
+# annotated tag comes last), or nothing when the tag does not exist. Retries
+# twice; fails when GitHub cannot be reached.
+tag_commit() {
+  local repo="$1" version="$2" attempt out
+  for attempt in 1 2 3; do
+    if out="$(git ls-remote --tags "$repo" "refs/tags/${version}" "refs/tags/${version}^{}")"; then
+      awk '{ sha = $1 } END { print sha }' <<<"$out"
+      return 0
+    fi
+    if ((attempt < 3)); then sleep $((attempt * 5)); fi
+  done
+  return 1
+}
+
 # Fails when a FALLBACK commit is not the commit its release tag points to
 # (annotated tags are peeled), so a mistyped commit fails on every run, not at
 # the next Galaxy outage.
 check_tag_commits() {
   local name version commit tagged status=0
   while read -r name version commit; do
-    tagged="$(git ls-remote --tags "https://github.com/ansible-collections/${name}.git" \
-      "refs/tags/${version}" "refs/tags/${version}^{}" | awk '{ sha = $1 } END { print sha }')" ||
-      tagged=""
-    if [[ "$tagged" != "$commit" ]]; then
+    if ! tagged="$(tag_commit "https://github.com/ansible-collections/${name}.git" "$version")"; then
+      echo "::error::$name: could not reach GitHub to check tag $version" >&2
+      status=1
+    elif [[ "$tagged" != "$commit" ]]; then
       echo "::error::$name: tag $version points to ${tagged:-nothing}, the fallback in $0 is $commit" >&2
       status=1
     fi
