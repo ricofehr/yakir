@@ -20,4 +20,5 @@
 
 ## 4. Live check (after merge, with the owner's go)
 
-- [ ] 4.1 A replay on the bare-metal host: the keyring tasks report no change, the Kubernetes keyring still expires 2029, and `/etc/modules-load.d/br_netfilter.conf` exists (written once, no change on a second replay)
+- [x] 4.1 A replay on the bare-metal host: the keyring tasks report no change, the Kubernetes keyring still expires 2029, and `/etc/modules-load.d/br_netfilter.conf` exists (written once, no change on a second replay)
+  - Full replay right after a reboot (`br_netfilter` unloaded): `failed=0`; `br_netfilter` loaded and persisted before the first sysctl task, keyring tasks `ok`, the Kubernetes key valid until 2029. A second run of the first play reported `br_netfilter` `ok`; its one change was `rp_filter`, which Cilium's sysctl override resets (pre-existing, unrelated)
