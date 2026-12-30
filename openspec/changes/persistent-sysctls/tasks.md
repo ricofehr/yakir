@@ -32,8 +32,9 @@
 
 ## 4. Live check (after merge, with the owner's go)
 
-- [ ] 4.1 `deploy-yakir --ansible-tags core,controlplane` on the bare-metal host:
+- [x] 4.1 `deploy-yakir --ansible-tags core,controlplane` on the bare-metal host:
   - both `60-yakir-*.conf` files exist;
   - `/etc/sysctl.conf` holds no yakir line;
   - live values are unchanged (`all.rp_filter` 0, NICs 2, swappiness 5, bridge keys 1).
-- [ ] 4.2 After `sudo systemctl restart systemd-sysctl` the same values hold, and a second run of the same tags reports no sysctl change
+- [x] 4.2 After `sudo systemctl restart systemd-sysctl` the same values hold, and a second run of the same tags reports no sysctl change
+  - Applied on the bare-metal host (Cilium): the first run (v2.2.1) wrote both files and removed yakir's lines (`changed=4`, values identical before and after, and after `systemctl restart systemd-sysctl`). It also left one backup per removed line, fixed by #119. The replay after #119 reported `changed=0` and wrote no backup.
