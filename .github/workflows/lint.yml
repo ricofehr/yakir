@@ -25,9 +25,13 @@ jobs:
           shellcheck -x deploy-to-baremetal deploy-lib.sh .claude/scripts/base-ref tests/deploy-lib-test.sh
       - name: Deploy script checks test
         run: tests/deploy-lib-test.sh
+      # The runner image has no python3-venv: a Python of its own.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
       - name: Python lint and tests (deploy-nodes.py)
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
+          python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pyyaml==6.0.3 flake8==7.5.0 black==26.12.0 isort==9.0.2
           "$RUNNER_TEMP/venv/bin/flake8" deploy-nodes.py tests
           "$RUNNER_TEMP/venv/bin/black" --check deploy-nodes.py tests
