@@ -63,5 +63,7 @@
 
 ## 7. Live check (after merge, with the owner's go)
 
-- [ ] 7.1 On the bare-metal host: fast-forward the yakir checkout to the merge, then run the full `deploy-yakir` replay. Expect `failed=0` and no changed task except those already known to change on every replay (Velero CLI and kube-bench extraction). Argo CD apps stay Synced/Healthy, and `helm list` revisions are unchanged. `sshd -T` and the SSH ufw rules are identical to the 1.1 reference, and the sshd drop-in task reports no change
-- [ ] 7.2 After the replay, key login to the host still works as the host user from each of the operator's machines and from the VPN network (checked from one machine by the agent, the others by the owner)
+- [x] 7.1 On the bare-metal host: fast-forward the yakir checkout to the merge, then run the full `deploy-yakir` replay. Expect `failed=0` and no changed task except those already known to change on every replay (Velero CLI and kube-bench extraction). Argo CD apps stay Synced/Healthy, and `helm list` revisions are unchanged. `sshd -T` and the SSH ufw rules are identical to the 1.1 reference, and the sshd drop-in task reports no change
+  - Done in steps: two runs first stopped before changing anything, on an expired repository key and on `br_netfilter` missing after a reboot (both fixed by `replay-blockers`), and one on hardware virtualisation turned off in the firmware (re-enabled). The remaining roles then ran with `--ansible-tags gpu,bench,gitops` and `--ansible-tags virtualization`: `failed=0`, only the Velero CLI / kube-bench extraction changed, Helm revisions, `sshd -T`, the drop-in and the SSH ufw rules unchanged, Argo CD apps Synced/Healthy
+- [x] 7.2 After the replay, key login to the host still works as the host user from each of the operator's machines and from the VPN network (checked from one machine by the agent, the others by the owner)
+  - Publickey login checked by the agent from one machine; the owner confirmed the others
