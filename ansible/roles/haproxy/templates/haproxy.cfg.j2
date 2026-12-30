@@ -17,8 +17,24 @@ defaults
     timeout client 50000
     timeout server 50000
 
+# Port 80 stays open only for Let's Encrypt HTTP-01: a challenge request goes to
+# the ingress controller unchanged (the validator must not be redirected to a
+# 443 the internet may not reach), every other request is sent to https here.
+# Only an exact token passes: tokens are base64url, so a path with a dot, a
+# slash or a percent sign after the prefix (../, //, %2e) is redirected before
+# the ingress controller, which cleans such paths up, can route it elsewhere.
 frontend http-in
     bind {{ haproxy_bind_address }}:80
+    mode http
+    # HAProxy's HTTP log line without the query string: a token sent over plain
+    # HTTP before the redirect is not kept in the host's logs.
+    log-format "%ci:%cp [%tr] %ft %b/%s %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc %ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs \"%HM %HPO %HV\""
+    # Clients get 10 s to send their headers, and idle keep-alive connections go.
+    timeout http-request 10s
+    timeout http-keep-alive 2s
+    acl acme_challenge path_reg ^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$
+    acl acme_method method GET HEAD
+    http-request redirect scheme https code 301 unless acme_challenge acme_method
     default_backend servers_http
 
 frontend https-in
@@ -26,7 +42,7 @@ frontend https-in
     default_backend servers_https
 
 backend servers_http
-    mode tcp
+    mode http
     server server1 {{ haproxy_ip }}:{{ haproxy_http_fw_port }} check
 
 backend servers_https
