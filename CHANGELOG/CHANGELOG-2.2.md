@@ -1,3 +1,12 @@
+# v2.2.3
+
+## Changes by Kind
+
+### Bug Fix
+
+- A GPU pod left waiting on unresolvable CDI devices after a reboot is now replaced by a timer on its node, so it gets a fresh claim without a manual delete
+
+
 # v2.2.2
 
 ## Changes by Kind
