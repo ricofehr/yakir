@@ -32,6 +32,7 @@ removed in v2.0.0; v1.24.0 is the last release that carries them.
 ```sh
 cd ansible && ansible-lint          # the gate; must be clean at profile "production"
 cd ansible && ansible-galaxy collection install -r requirements.yml -p ./collections
+.github/scripts/install-collections.sh   # same, from the repo root, with CI's GitHub fallback
 shellcheck -x deploy-to-baremetal deploy-lib.sh   # must stay clean
 .github/scripts/release-test.sh     # the release rules (bump, pending, notes, fold); must pass
 ```
@@ -41,9 +42,12 @@ lives there and sets `collections_path`; from anywhere else every module
 resolves as unknown and you get ~30 phantom `syntax-check[unknown-module]`
 errors that are really one missing install.
 
-CI (`.github/workflows/ansible-lint.yml`, job `build`) copies `ansible/.ansible-lint` and
-`ansible/requirements.yml` to the root and runs the ansible-lint action there.
-Local and CI invocations differ; local is the one you can actually run. The `lint` job
+CI (`.github/workflows/ansible-lint.yml`, job `build`) runs the same command:
+`pip install -r requirements.txt`, then `.github/scripts/install-collections.sh` (Galaxy, or
+each collection from its GitHub repository at a pinned commit when Galaxy fails; it fails when an
+installed version differs from `requirements.yml`), then `ansible-lint --offline` from `ansible/`.
+**Bumping a collection in `requirements.yml` means bumping its line in that script's `FALLBACK` too** (every run checks it). Both
+CI jobs run on the cluster's runners (`runs-on: yakir`). The `lint` job
 (`.github/workflows/lint.yml`) runs shellcheck on every tracked `*.sh`, plus
 `shellcheck -x deploy-to-baremetal deploy-lib.sh .claude/scripts/base-ref`,
 then `.github/scripts/release-test.sh`.

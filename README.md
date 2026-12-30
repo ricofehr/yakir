@@ -1173,7 +1173,7 @@ Antigravity (`agy`), with no configuration needed in your home directory:
 | `.claude/` | Claude Code agents, settings, lint hooks, helper scripts, and links to the shared skills. |
 | `.opencode/` | The agents for opencode. |
 | `openspec/` | Specs and in-flight changes. |
-| `.github/workflows/` | `ansible-lint` (job `build`), `lint` (shellcheck and the release script test), `openspec-archive` (archives merged changes), `release` (releases merged PRs) and `release-notes` (checks a PR's notes). |
+| `.github/workflows/` | `ansible-lint` (job `build`; collections from Galaxy, or from GitHub at pinned commits when Galaxy fails, `.github/scripts/install-collections.sh`) and `lint` (shellcheck and the release script test), both on the cluster's runners (`runs-on: yakir`); `openspec-archive` (archives merged changes), `release` (releases merged PRs) and `release-notes` (checks a PR's notes). |
 | `.github/dependabot.yml` | Weekly updates for GitHub Actions, pip and the Go test module. |
 
 Start a task with `/new-task <what you want>` (Claude Code) or by asking the agent to run the

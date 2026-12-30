@@ -1,0 +1,4 @@
+# The label every ARC scale set on the cluster carries.
+self-hosted-runner:
+  labels:
+    - yakir
