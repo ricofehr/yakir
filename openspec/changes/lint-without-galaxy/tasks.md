@@ -15,4 +15,4 @@
 
 ## 4. Live check
 
-- [ ] 4.1 On the PR: `Ansible Lint` and `lint` run on `yakir-yakir` runner pods and pass while Galaxy is down (the log shows the fallback path)
+- [x] 4.1 On the PR: `Ansible Lint` and `lint` run on `yakir-yakir` runner pods and pass while Galaxy is down (the log shows the fallback path). Done on the PR: both runs of `Ansible Lint` on `yakir-yakir` runner pods logged the Galaxy failure warning, installed the four pinned collections from GitHub and passed profile `production`; `lint` passed on a `yakir-yakir` pod too.
