@@ -1,10 +1,10 @@
 ---
 
 # br_netfilter provides the net.bridge sysctls the k8s role writes into
-# /etc/sysctl.conf. Loaded by hand only, it is gone after a reboot, and every
-# sysctl task that reloads that file (base, linux_hardening, crio) then fails
-# before the roles that load it run. Loaded here, before any of them, and at
-# every boot from /etc/modules-load.d.
+# /etc/sysctl.d/60-yakir-bridge.conf. Loaded by hand only, it is gone after a
+# reboot: the reload of that file fails, and at boot systemd-sysctl cannot set
+# them. Loaded here, before any sysctl task, and at every boot from
+# /etc/modules-load.d, which systemd reads before it applies sysctl.d.
 - name: Load br_netfilter now and at every boot, before any sysctl reload
   become: true
   community.general.modprobe:

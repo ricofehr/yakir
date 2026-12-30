@@ -12,8 +12,9 @@
       tags: ["core", "baremetal"]
     - role: internal_repos
       tags: ["core"]
-    # Before any apt cache update or sysctl reload: an expired repository key,
-    # or br_netfilter missing after a reboot, stops them all.
+    # Before any apt cache update or sysctl task: an expired repository key
+    # stops every apt cache update, and br_netfilter missing after a reboot
+    # stops the reload of the net.bridge settings.
     # Also tagged like the plays that update the apt cache, so a tag-scoped
     # replay refreshes the keyrings first too.
     - role: host_prerequisites

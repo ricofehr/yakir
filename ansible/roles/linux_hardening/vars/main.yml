@@ -1,16 +1,24 @@
 ---
 
+# Where the hardening sysctls live: a sysctl.d file, applied at every boot after
+# the distribution's defaults (50-, 55-) and before Cilium's 99-zzz override.
+# /etc/sysctl.conf is not read at boot on recent Ubuntu.
+linux_hardening_sysctl_file: /etc/sysctl.d/60-yakir-hardening.conf
+
 # On a shared host IPv6 keeps its router advertisements and autoconfiguration,
 # pid_max stays the kernel's (threads count against it), and reverse-path
 # filtering is loose so pod traffic that leaves by another interface than it
-# came in is not dropped.
+# came in is not dropped. The kernel takes the larger of conf.all and an
+# interface's own value: Cilium needs 0 on its interfaces, so conf.all is 0 with
+# it, and the host's own interfaces keep 2 from the distribution's
+# net.ipv4.conf.*.rp_filter and conf.default.
 linux_hardening_kernel_sysctl:
   - name: vm.swappiness
     value: 5
   - name: net.ipv4.ip_forward
     value: 1
   - name: net.ipv4.conf.all.rp_filter
-    value: 2
+    value: "{{ 0 if (cni_plugin | default('')) == 'cilium' else 2 }}"
   - name: net.ipv4.conf.default.rp_filter
     value: 2
   - name: net.ipv4.conf.all.send_redirects
@@ -71,6 +79,13 @@ linux_hardening_kernel_sysctl:
     value: 1
   - name: kernel.yama.ptrace_scope
     value: 1
+
+# The lines earlier versions wrote to /etc/sysctl.conf, removed by exact key and
+# value (with a backup of the file): a line with another value stays.
+linux_hardening_legacy_sysctl_conf: >-
+  {{ linux_hardening_kernel_sysctl
+     | rejectattr('name', 'equalto', 'net.ipv4.conf.all.rp_filter') | list
+     + [{'name': 'net.ipv4.conf.all.rp_filter', 'value': 2}] }}
 
 # PAM rules: each is written only where the host ships its module (Ubuntu 24.04
 # dropped pam_tally and pam_cracklib, and a rule naming a missing module breaks

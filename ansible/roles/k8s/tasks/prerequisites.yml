@@ -28,15 +28,27 @@
     state: present
     persistent: present
 
+# In a sysctl.d file: /etc/sysctl.conf is not read at boot on recent Ubuntu.
+# br_netfilter is loaded at boot before systemd-sysctl runs.
 - name: Set br_netfilter parameters
   become: true
   ansible.posix.sysctl:
     name: "{{ item }}"
     value: '1'
+    sysctl_file: /etc/sysctl.d/60-yakir-bridge.conf
     state: present
-  loop:
-    - net.bridge.bridge-nf-call-ip6tables
-    - net.bridge.bridge-nf-call-iptables
+  loop: "{{ k8s_bridge_sysctls }}"
+
+# Only the exact lines earlier versions wrote: a line with another value stays.
+# A backup of the file is kept beside it.
+- name: Remove the br_netfilter lines earlier versions left in /etc/sysctl.conf
+  become: true
+  ansible.builtin.lineinfile:
+    path: /etc/sysctl.conf
+    backup: true
+    regexp: '^\s*{{ item | regex_escape }}\s*=\s*1\s*$'
+    state: absent
+  loop: "{{ k8s_bridge_sysctls }}"
 
 # Every container whose processes run as root shares one inotify instance
 # budget: the kernel default, 128, is spent by a single busy node, and the next

@@ -5,8 +5,20 @@
   ansible.posix.sysctl:
     name: "{{ item.name }}"
     value: "{{ item.value }}"
+    sysctl_file: "{{ linux_hardening_sysctl_file }}"
     state: present
   loop: "{{ linux_hardening_kernel_sysctl }}"
+  loop_control:
+    label: "{{ item.name }}={{ item.value }}"
+
+- name: Remove the hardening lines earlier versions left in /etc/sysctl.conf
+  become: true
+  ansible.builtin.lineinfile:
+    path: /etc/sysctl.conf
+    backup: true
+    regexp: '^\s*{{ item.name | regex_escape }}\s*=\s*{{ item.value | string | regex_escape }}\s*$'
+    state: absent
+  loop: "{{ linux_hardening_legacy_sysctl_conf }}"
   loop_control:
     label: "{{ item.name }}={{ item.value }}"
 
