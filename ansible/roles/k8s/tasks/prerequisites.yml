@@ -39,16 +39,23 @@
     state: present
   loop: "{{ k8s_bridge_sysctls }}"
 
-# Only the exact lines earlier versions wrote: a line with another value stays.
-# A backup of the file is kept beside it.
+- name: Look for /etc/sysctl.conf
+  ansible.builtin.stat:
+    path: /etc/sysctl.conf
+    follow: true
+    get_checksum: false
+  register: k8s_sysctl_conf
+
+# Only the exact lines earlier versions wrote, in one pass so a change leaves
+# one backup beside the file: a line with another value stays.
 - name: Remove the br_netfilter lines earlier versions left in /etc/sysctl.conf
   become: true
-  ansible.builtin.lineinfile:
+  ansible.builtin.replace:
     path: /etc/sysctl.conf
+    regexp: '(?m)^[ \t]*(?:{{ k8s_bridge_sysctls | map("regex_escape") | join("|") }})[ \t]*=[ \t]*1[ \t]*$\n?'
+    replace: ""
     backup: true
-    regexp: '^\s*{{ item | regex_escape }}\s*=\s*1\s*$'
-    state: absent
-  loop: "{{ k8s_bridge_sysctls }}"
+  when: k8s_sysctl_conf.stat.exists and k8s_sysctl_conf.stat.isreg
 
 # Every container whose processes run as root shares one inotify instance
 # budget: the kernel default, 128, is spent by a single busy node, and the next

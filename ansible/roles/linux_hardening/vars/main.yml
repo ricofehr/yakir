@@ -86,6 +86,11 @@ linux_hardening_legacy_sysctl_conf: >-
   {{ linux_hardening_kernel_sysctl
      | rejectattr('name', 'equalto', 'net.ipv4.conf.all.rp_filter') | list
      + [{'name': 'net.ipv4.conf.all.rp_filter', 'value': 2}] }}
+# Those lines, each a whole line of exactly that key and value.
+linux_hardening_legacy_sysctl_conf_regexp: >-
+  (?m)^[ \t]*(?:{% for line in linux_hardening_legacy_sysctl_conf %}{{ line.name | regex_escape
+  }}[ \t]*=[ \t]*{{ line.value | string | regex_escape }}{{ '' if loop.last else '|' }}{% endfor
+  %})[ \t]*$\n?
 
 # PAM rules: each is written only where the host ships its module (Ubuntu 24.04
 # dropped pam_tally and pam_cracklib, and a rule naming a missing module breaks

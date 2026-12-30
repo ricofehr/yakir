@@ -66,8 +66,10 @@ The value is `0 if cni_plugin == 'cilium' else 2`, worked out in the role's vars
 - Their `core` tag is shared with `linux_hardening`, so a tag-scoped replay still sets both.
 
 ### Remove only yakir's exact lines from `/etc/sysctl.conf`
-- One `ansible.builtin.lineinfile` per key with `state: absent`, matched on
-  `^\s*<key>\s*=\s*<value>\s*$`.
+- One `ansible.builtin.replace` pass per role, guarded by a `stat` of the file (regular file,
+  symlinks followed), with one alternation of whole lines: `^[ \t]*(?:<key>[ \t]*=[ \t]*<value>|…)[ \t]*$`.
+  A change leaves one backup of the file per role. A first version looped `lineinfile` per key,
+  which wrote one backup per removed line.
 - The list covers the keys and values earlier versions wrote: the hardening list,
   `all.rp_filter=2` (the old value), and the two bridge keys.
 - `ansible.posix.sysctl` with `state: absent` would drop the key whatever its value, so it
