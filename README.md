@@ -32,7 +32,7 @@ yakir/
         +---crio                Manage container engine installation and the default AppArmor profile of containers
         +---csi                 Deploy local-path, the default StorageClass
         +---gitops              Deploy Argo CD and the CloudNativePG operator, and register the ai-factory root application (skipped unless --gitops-repo is set)
-        +---haproxy             Install and configure haproxy on the control plane : expose 80/443 on the ingress address and route traffic to the ingress controller
+        +---haproxy             Install and configure haproxy on the control plane : expose 80/443 on the ingress address, pass 443 through to the ingress controller, and on 80 forward only ACME challenges and redirect the rest to https
         +---helm                Install helm command and add global helm repositories
         +---host_prerequisites  Before anything touches apt or sysctl: load br_netfilter (now and at boot), and rebuild the cri-o, Kubernetes and Helm keyrings from upstream, so neither blocks a replay
         +---ingress             Deploy the traefik ingress controller on Kubernetes
@@ -292,6 +292,12 @@ them afterwards needs a rebuild.
   be mounted from `/etc/fstab` (or a `.mount` unit): the run refuses a mount systemd has no
   unit for.
 - **No high availability**: upgrades and host reboots take the whole cluster down.
+- **Port 80 serves only ACME challenges**: HAProxy passes a `GET` or `HEAD` on
+  `/.well-known/acme-challenge/<token>` (one base64url token, nothing more) to Traefik
+  unchanged, for Let's Encrypt HTTP-01, and answers
+  every other request on port 80 with a `301` to the same URL over https. So port 80 can stay
+  open to the internet for certificate issuance while 443 is not, and every Ingress needs TLS:
+  one served only over HTTP is never reached.
 - **One node carries every pod**: the kubelet's limit is raised to 250 (`k8s_max_pods`; its
   default is 110; tag `kubelet-limits`, which also sets the per-pod PID limit), and charts whose pods may not share a node roll out without a surge. The
   inotify instances a user may hold go from the kernel's 128 to 8192
