@@ -17,4 +17,8 @@ gpu_node_label: "node-restriction.kubernetes.io/yakir-gpu"
 gpu_publish_retries: 30
 gpu_publish_delay: 10
 
+# A pod younger than this is left alone by the recovery job: the runtime may
+# still be setting it up.
+gpu_recovery_min_age_seconds: 120
+
 ...

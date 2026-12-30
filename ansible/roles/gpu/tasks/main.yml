@@ -182,4 +182,7 @@
       The DeviceClass {{ gpu_driver }} does not exist: pods cannot claim the
       GPUs. The chart creates it with deviceClass.create; check the release.
 
+- name: Install the GPU claim recovery job
+  ansible.builtin.import_tasks: recovery.yml
+
 ...

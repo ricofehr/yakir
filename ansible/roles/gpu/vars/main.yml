@@ -28,4 +28,17 @@ gpu_published_devices: >-
   {{ gpu_slices.resources | default([]) | map(attribute='spec')
      | map(attribute='devices', default=[]) | map('length') | sum }}
 
+# The recovery job: on each GPU node a timer deletes the pods whose claim
+# points at CDI devices the runtime cannot resolve (devices renamed, or claim
+# specs lost from the tmpfs at a reboot), so their controller recreates them.
+gpu_recovery_name: "yakir-gpu-claim-recovery"
+gpu_recovery_script: "/usr/local/libexec/{{ gpu_recovery_name }}"
+gpu_recovery_units:
+  - "{{ gpu_recovery_name }}.service"
+  - "{{ gpu_recovery_name }}.timer"
+# The node's own credentials: they only reach the pods bound to that node.
+gpu_recovery_kubeconfig: "/etc/kubernetes/kubelet.conf"
+# What the kubelet reports when a claim names a device no CDI spec defines.
+gpu_recovery_cdi_error: "unresolvable CDI devices"
+
 ...

@@ -335,8 +335,8 @@ kubectl get nodes -o wide
 ```
 
 When the new worker has no GPU while another node has, the GPU driver's release is upgraded
-with a node selector, which restarts its kubelet plugin on the GPU nodes: a pod holding a GPU
-claim may then need deleting once so that its claim is prepared again.
+with a node selector, which restarts its kubelet plugin on the GPU nodes: a pod whose claim is
+left unresolvable is then replaced by the [claim recovery job](#gpu-claim-recovery).
 
 Removing a node is by hand: `kubectl drain <node> --ignore-daemonsets --delete-emptydir-data`
 (volumes on it are lost with it), `kubectl delete node <node>`, then the
@@ -1177,6 +1177,7 @@ through CDI. No hostPath, no privileged pod, no PCI address in a manifest. The `
   through a claim only, never by an `amd.com/gpu` limit. No partitioning, no webhook.
 - **Checks last** that the plugin pods are Ready and that the driver publishes at least one
   device in a ResourceSlice.
+- **Installs the claim recovery job** on every GPU node (see below).
 
 The same switch enables node_exporter's `drm` collector: `node_drm_memory_vram_used_bytes`,
 `node_drm_memory_vram_size_bytes` and `node_drm_gpu_busy_percent` per amdgpu card. The cards
@@ -1213,6 +1214,24 @@ spec:
 The devices are handed to the pod's user, so a non-root container with every capability dropped
 can use them without a `render` supplemental group. Scaling the workload to 0 releases the claim.
 
+### GPU claim recovery
+
+After a reboot the kubelet can start a GPU pod before the driver has prepared its claim again,
+or the card numbering moves (the driver names devices after their DRM minor): the pod then
+waits in `CreateContainerError` on `unresolvable CDI devices` until it is deleted. A timer on
+every GPU node, `yakir-gpu-claim-recovery.timer` (two minutes after boot, then every minute),
+runs `/usr/local/libexec/yakir-gpu-claim-recovery`, which deletes such pods so their controller
+recreates them with a new claim. It acts only on pods of its own node, with the node's own
+credentials (`/etc/kubernetes/kubelet.conf`), and only on a pod that holds a resource claim, has
+a controller, is older than two minutes and has a container waiting on that error. A node that
+stops being a GPU node while others keep theirs loses the timer at the next run; when no GPU
+node is left the `gpu` role is skipped, so remove it by hand (see [Reverting](#reverting-1)).
+
+```bash
+systemctl list-timers yakir-gpu-claim-recovery.timer
+journalctl -u yakir-gpu-claim-recovery        # the pods it deleted, and why
+```
+
 ### Applying it to a live node
 
 Add `--gpu` to the usual command line and replay:
@@ -1238,6 +1257,12 @@ kubectl delete resourceslices --field-selector spec.driver=gpu.amd.com
 sudo rm -f /var/run/cdi/k8s.gpu.amd.com-gpu_common.yaml
 sudo rm -rf /var/lib/kubelet/plugins/gpu.amd.com
 kubectl delete namespace kube-amd-gpu
+# on every GPU node
+sudo systemctl disable --now yakir-gpu-claim-recovery.timer
+sudo rm -f /etc/systemd/system/yakir-gpu-claim-recovery.{service,timer} \
+  /usr/local/libexec/yakir-gpu-claim-recovery
+sudo systemctl daemon-reload
+sudo systemctl reset-failed yakir-gpu-claim-recovery.service
 ```
 
 Then replay `--ansible-tags monitoring` without `--gpu` to drop the drm collector.

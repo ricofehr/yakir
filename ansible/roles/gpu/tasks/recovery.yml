@@ -1,0 +1,109 @@
+---
+
+# After a reboot the kubelet can start a GPU pod before the driver has
+# prepared its claim again, or the DRM minors (and so the device names) move:
+# the pod then waits on "unresolvable CDI devices" until someone deletes it.
+# A timer on each GPU node does that deletion, with the node's own
+# credentials; the pod's controller recreates it with a new claim.
+- name: Install jq, which the GPU claim recovery job reads pods with
+  ansible.builtin.apt:
+    name: jq
+    state: present
+  become: true
+  delegate_to: "{{ item }}"
+  loop: "{{ gpu_hosts }}"
+
+- name: Create the directory of the GPU claim recovery script
+  ansible.builtin.file:
+    path: "{{ gpu_recovery_script | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  delegate_to: "{{ item }}"
+  loop: "{{ gpu_hosts }}"
+
+- name: Install the GPU claim recovery script
+  ansible.builtin.template:
+    src: "{{ gpu_recovery_name }}.sh.j2"
+    dest: "{{ gpu_recovery_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  vars:
+    gpu_recovery_node: "{{ item }}"
+  become: true
+  delegate_to: "{{ item }}"
+  loop: "{{ gpu_hosts }}"
+
+- name: Install the GPU claim recovery service and timer
+  ansible.builtin.template:
+    src: "{{ item.1 }}.j2"
+    dest: "/etc/systemd/system/{{ item.1 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  delegate_to: "{{ item.0 }}"
+  loop: "{{ gpu_hosts | product(gpu_recovery_units) | list }}"
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1 }}"
+  register: gpu_recovery_unit_files
+
+# systemd reloads its units only on a node where one of them changed.
+- name: Enable and start the GPU claim recovery timer
+  ansible.builtin.systemd_service:
+    name: "{{ gpu_recovery_name }}.timer"
+    daemon_reload: >-
+      {{ item in (gpu_recovery_unit_files.results | selectattr('changed')
+                  | map(attribute='item') | map('first') | list) }}
+    enabled: true
+    state: started
+  become: true
+  delegate_to: "{{ item }}"
+  loop: "{{ gpu_hosts }}"
+
+# A node that is no longer a GPU node loses the job.
+- name: Look for a GPU claim recovery timer on the nodes without a GPU
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ gpu_recovery_name }}.timer"
+  delegate_to: "{{ item }}"
+  loop: "{{ gpu_other_hosts }}"
+  register: gpu_recovery_leftover
+
+- name: Stop and disable the GPU claim recovery timer on the nodes without a GPU
+  ansible.builtin.systemd_service:
+    name: "{{ gpu_recovery_name }}.timer"
+    enabled: false
+    state: stopped
+  become: true
+  delegate_to: "{{ item.item }}"
+  loop: "{{ gpu_recovery_leftover.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+
+- name: Remove the GPU claim recovery files from the nodes without a GPU
+  ansible.builtin.file:
+    path: "{{ item.1 }}"
+    state: absent
+  become: true
+  delegate_to: "{{ item.0 }}"
+  loop: >-
+    {{ gpu_other_hosts
+       | product([gpu_recovery_script]
+                 + gpu_recovery_units | map('regex_replace', '^', '/etc/systemd/system/') | list)
+       | list }}
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1 }}"
+  register: gpu_recovery_removed
+
+- name: Reload systemd on the nodes the GPU claim recovery units left
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  become: true
+  delegate_to: "{{ item }}"
+  loop: "{{ gpu_recovery_removed.results | selectattr('changed') | map(attribute='item') | map('first') | unique | list }}"
+
+...

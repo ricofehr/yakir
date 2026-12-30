@@ -1,0 +1,34 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Replace GPU pods whose claim points at unresolvable CDI devices
+After=kubelet.service
+ConditionPathExists={{ gpu_recovery_kubeconfig }}
+
+[Service]
+Type=oneshot
+ExecStart={{ gpu_recovery_script }}
+TimeoutStartSec=90s
+RuntimeDirectory=yakir-gpu-claim-recovery
+RuntimeDirectoryMode=0700
+Environment=HOME=/run/yakir-gpu-claim-recovery
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+PrivateDevices=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
