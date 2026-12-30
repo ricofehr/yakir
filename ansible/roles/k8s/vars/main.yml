@@ -1,0 +1,8 @@
+---
+
+# The bridge netfilter settings Kubernetes networking needs, set to 1.
+k8s_bridge_sysctls:
+  - net.bridge.bridge-nf-call-ip6tables
+  - net.bridge.bridge-nf-call-iptables
+
+...

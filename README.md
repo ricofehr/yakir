@@ -167,7 +167,10 @@ What the install does on the host:
   (`/etc/ssh/sshd_config.d/10-yakir.conf`) that keeps forwarding and the host's listen
   addresses, checked with `sshd -T` to refuse passwords and root logins (removed again if
   another file overrides it); IPv6 and its autoconfiguration stay on, `pid_max` stays the
-  kernel's, and reverse-path filtering is loose. sudo and su are not restricted to a `wheel`
+  kernel's, and reverse-path filtering is loose on the host's interfaces (`conf.all` is 0 with
+  Cilium, which needs it). Every sysctl the deployment sets lives in `/etc/sysctl.d/60-yakir-*.conf`,
+  applied at every boot (recent Ubuntu no longer reads `/etc/sysctl.conf`); the lines earlier
+  versions wrote there are removed (exact key and value only, the file backed up beside it). sudo and su are not restricted to a `wheel`
   group (Ubuntu has none), and the host keeps its own password hashing. A
   PAM rule is written only where the host ships its module, under its own `YAKIR` marker.
   No `AllowUsers`, `Match` block, listen address or port is set, and the host's SSH firewall
@@ -396,7 +399,7 @@ down): a machine given that address later would otherwise inherit them.
 
 A failed run is reset with `kubeadm reset`, then removing `/etc/netplan/60-yakir-ingress.yaml`
 (`netplan generate`, then `ip addr del` of the ingress address), the two `50-yakir-cpu.conf`
-slice drop-ins, the `50-yakir-local-path.conf` drop-ins of `kubelet.service` and `crio.service`, `/etc/ssh/sshd_config.d/10-yakir.conf`, `/etc/modules-load.d/br_netfilter.conf`, the `yakir` ufw rules
+slice drop-ins, the `50-yakir-local-path.conf` drop-ins of `kubelet.service` and `crio.service`, `/etc/ssh/sshd_config.d/10-yakir.conf`, `/etc/modules-load.d/br_netfilter.conf`, the `60-yakir-*.conf` files in `/etc/sysctl.d/`, the `yakir` ufw rules
 (`ufw status numbered`) and the `YAKIR` PAM blocks, before running again.
 
 ## Backup

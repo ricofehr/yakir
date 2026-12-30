@@ -13,11 +13,4 @@
     name: "{{ base_locale }}"
     state: present
 
-- name: Ensure low swappiness value
-  become: true
-  ansible.posix.sysctl:
-    name: vm.swappiness
-    value: '5'
-    state: present
-
 ...
