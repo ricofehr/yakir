@@ -59,8 +59,9 @@ global_storage_class: "local-path"
 global_tracing_namespace: "kube-tracing"
 global_otlp_grpc_endpoint: "otel-collector.{{ global_tracing_namespace }}.svc.cluster.local:4317"
 
-# Where local-path keeps volumes. It must be a mountpoint.
-global_local_path_dir: "/opt/k8s-pvs"
+# Where local-path keeps volumes on the control plane, and on any node not
+# listed in its node map. It must be a mountpoint.
+global_local_path_dir: "{{ hostvars[global_man01_hostname]['yakir_local_path_dir'] }}"
 
 # cloud-in-k8s prerequisites: one switch for everything that platform needs from
 # the cluster to serve networks, disks and instances - a primary CNI that shares
@@ -70,9 +71,9 @@ global_local_path_dir: "/opt/k8s-pvs"
 global_cloud_in_k8s_enabled: false
 
 # GPUs as DRA devices: AMD's DRA driver, the gpu.amd.com DeviceClass and
-# node_exporter's drm collector. Set by deploy-to-baremetal --gpu. Off by
-# default; once on for a cluster, keep it on for every later run (turning it
-# off uninstalls nothing, see the README).
-global_gpu_enabled: false
+# node_exporter's drm collector. On when a node is marked gpu (deploy-to-baremetal
+# --gpu, or gpu: true in the nodes file); once on for a cluster, keep it on for
+# every later run (turning it off uninstalls nothing, see the README).
+global_gpu_enabled: "{{ global_gpu_hosts | length > 0 }}"
 
 ...

@@ -1,8 +1,8 @@
 ---
 
-# Checked first: a typo here must not be found after Multus went in. All four
-# values or none: an excluded range or an interface without a network is a
-# mistake, and a network without excluded ranges hands out every address of it.
+# Checked first: a typo here must not be found after Multus went in. All three
+# values or none: an excluded range without a network is a mistake, and a
+# network without excluded ranges hands out every address of it.
 - name: Refuse an incomplete external network
   ansible.builtin.assert:
     that: multus_external_missing | length in [0, multus_external_values | length]
@@ -16,9 +16,32 @@
       multus_external_cidr: "{{ multus_external_cidr }}"
       multus_external_gateway: "{{ multus_external_gateway }}"
       multus_external_exclude_ips: "{{ multus_external_exclude_ips }}"
-      multus_external_interface: "{{ multus_external_interface }}"
     multus_external_missing: >-
       {{ multus_external_values | dict2items | rejectattr('value') | map(attribute='key') | list }}
+
+# The attachment names no interface: macvlan takes each node's default-route
+# interface, which must be the uplink the inventory gives it. Checked on every
+# node, here rather than in play 1, so a replay of this role alone checks too.
+- name: Read the default route of every node
+  ansible.builtin.setup:
+    gather_subset: [network]
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  loop: "{{ multus_hosts }}"
+  when: multus_external_cidr != ''
+
+- name: Refuse a node whose uplink is not its default-route interface
+  ansible.builtin.assert:
+    that: hostvars[item]['ansible_facts']['default_ipv4']['interface'] | default('') == hostvars[item]['yakir_interface']
+    quiet: true
+    fail_msg: >-
+      {{ item }}'s default route leaves through
+      '{{ hostvars[item]['ansible_facts']['default_ipv4']['interface'] | default('nothing') }}', not its
+      interface '{{ hostvars[item]['yakir_interface'] }}': the NAT gateways' external network
+      attaches through the default-route interface. Fix the interface in the nodes file.
+      Multus was not deployed.
+  loop: "{{ multus_hosts }}"
+  when: multus_external_cidr != ''
 
 # Before Multus: no window where a pod could name a project network unchecked.
 - name: Keep the platform's project networks to the platform's own pods

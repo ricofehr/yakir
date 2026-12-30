@@ -1,0 +1,15 @@
+# Copy to nodes.yml (ignored by git) and pass it with --nodes-file. The first
+# node is the control plane: it also runs workloads, holds --ingress-ip on its
+# interface, and runs HAProxy and the API. Every other node is a worker.
+nodes:
+  - host: 192.0.2.10              # address the deployment reaches the node on, and its node address
+    role: controlplane+worker
+    interface: br0                # the node's uplink (with --nat-external-cidr: its default-route interface)
+    local_path_dir: /opt/k8s-pvs  # a dedicated mount, in /etc/fstab, holding this node's volumes
+    gpu: true                     # AMD GPUs allocatable through DRA on this node (default false)
+  - host: 192.0.2.11
+    role: worker
+    interface: eth1
+    local_path_dir: /srv/k8s-pvs
+    ssh_user: ops                 # default: $USER
+    ssh_key: ~/.ssh/id_ed25519    # default: ssh's own choice

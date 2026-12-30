@@ -125,17 +125,19 @@ kubectl -n kube-cilium get configmap cilium-config -o jsonpath='{.data.mtu}'
 
 ## Bare-metal deployment
 
-`deploy-to-baremetal` installs the cluster straight on an existing Ubuntu host, as a single
-node that is control plane and worker at once. Nothing is provisioned: the host keeps its
-hostname, its accounts and the services it already runs, and the cluster takes what they
-leave. The topology comes from the inventory groups (`managers`, `nodes`); the script writes a
-single manager, which alone takes the ingress address, its firewall rules and HAProxy.
-Adding workers to the generated inventory comes later.
+`deploy-to-baremetal` installs the cluster straight on existing Ubuntu hosts: one node that is
+control plane and worker at once, and any number of workers. Nothing is provisioned: each host
+keeps its hostname, its accounts and the services it already runs, and the cluster takes what
+they leave. The nodes come from a [nodes file](#nodes-file-and-adding-a-node), or, without one,
+from the single-host flags (`--host-ip`, `--ingress-interface`, `--local-path-dir`,
+`--ssh-user`, `--ssh-key`, `--gpu`) as a one-node cluster. The script writes the inventory
+groups (`managers`, `nodes`) from them; the control-plane node alone takes the ingress
+address, its firewall rules, HAProxy and the API.
 
 What the install does on the host:
 
-- **Addresses**: a second address of the host's network, `--ingress-ip`, is added to
-  `--ingress-interface`: live with `ip addr add`, and persistently as a `/32` in
+- **Addresses**: a second address of the control plane's network, `--ingress-ip`, is added to
+  its interface (`--ingress-interface`, or `interface` in the nodes file): live with `ip addr add`, and persistently as a `/32` in
   `/etc/netplan/60-yakir-ingress.yaml` (rendered with `netplan generate`; never `netplan
   apply` or a networkd reload, which may re-create or reconfigure the link and restart its
   DHCP client). It is the Kubernetes API endpoint and HAProxy's listen address for 80 and
@@ -143,12 +145,13 @@ What the install does on the host:
   The ingress NodePorts answer on the loopback only, where HAProxy reaches them, so nothing
   gets past the firewall rules below through them.
 - **Storage**: [local-path](https://github.com/rancher/local-path-provisioner), the default
-  StorageClass, keeps volumes as directories under `--local-path-dir` (default
-  `/opt/k8s-pvs`), which must be a mounted filesystem; its root is made `root:root 0700`, as every volume
+  StorageClass, keeps volumes as directories under each node's `--local-path-dir` (default
+  `/opt/k8s-pvs`; `local_path_dir` per node in the nodes file), which must be a mounted
+  filesystem; a volume lives on the node it was first used on; its root is made `root:root 0700`, as every volume
   directory under it is world-writable. Monitoring, logs and traces use it too. With `--cloud-in-k8s`, CDI's StorageProfile is local-path's
   (`ReadWriteOnce` Filesystem, volumes cloned by copy), so machines cannot live-migrate.
-- **Scheduling**: on a cluster without workers the control-plane node carries no
-  `NoSchedule` taint; the taint is removed again on every run.
+- **Scheduling**: the `controlplane+worker` node carries no `NoSchedule` taint, with or without
+  workers; the taint is removed again on every run, so a worker joining evicts nothing.
 - **Components**: monitoring, log collection and tracing are always deployed.
 - **CPU and memory**: the kubelet reserves 2 CPU and 8Gi for the host (`systemReserved`):
   the pods' cgroup is capped as a group at capacity minus that, and pods are evicted before
@@ -175,26 +178,33 @@ What the install does on the host:
 - **Firewall**: when ufw is active, rules are added (never reset): pods
   (`global_k8s_pod_cidr`, plus Kube-OVN's join network with `--cloud-in-k8s`) reach the host's
   ports 6443, 10250, 9100, 80 and 443 only (`baremetal_host_pod_ports`) and go out through
-  it; pod source addresses arriving on `--ingress-interface` are refused first; 80/443 on the
+  it; pod source addresses arriving on the node's interface are refused first; 80/443 on the
   ingress address are open to everyone, 6443 on the ingress address to
-  `--ingress-allow-cidrs` only. Every CNI plugin takes pod addresses from that range on a
+  `--ingress-allow-cidrs` only. With several nodes, each admits from the other nodes' own
+  addresses only (comment `yakir nodes`): 10250/tcp (kubelet), 4240/tcp (Cilium health),
+  9100/tcp (node-exporter), 8472/udp (VXLAN), and on the control plane 6443/tcp; with
+  `--cloud-in-k8s` also 6081/udp (Geneve), and on the control plane 6641-6644/tcp (OVN
+  databases). Pod traffic reaches another node masqueraded to its node's address, so each node
+  refuses, while its source is still a pod address, pods to the other nodes on those of these
+  ports that are not in `baremetal_host_pod_ports`. SSH rules stay the owner's. Every CNI plugin takes pod addresses from that range on a
   fresh install (see [where pods get their addresses](#where-pods-get-their-addresses)).
 - **No `kubectl proxy` service**: its unauthenticated cluster-admin endpoint on the loopback
   would be open to every local process of a shared host. Use the admin kubeconfig.
 
 ### Prerequisites
 
-- Ubuntu with netplan rendered by systemd-networkd, and the ingress interface (a bridge or
-  an ethernet) described in netplan.
+- Ubuntu with netplan rendered by systemd-networkd on every node, and the control plane's
+  interface (a bridge or an ethernet) described in netplan.
 - A free address of the same network for `--ingress-ip`. The run checks nothing answers on
   it.
-- A filesystem dedicated to the cluster's volumes, mounted at `--local-path-dir`. The run
-  refuses a plain directory of the root filesystem.
+- On every node, a filesystem dedicated to the cluster's volumes, mounted at its
+  `local_path_dir` from `/etc/fstab`. The run refuses a plain directory of the root filesystem.
 - Ports 80, 443 and 6443 free on the ingress address: a web server already on the host
   must listen on the host's own address (`listen 192.0.2.10:443`), not on every address. An
   IPv6-only listener (`[::]:443`, nginx's default `ipv6only=on`) is fine. The run names any
   process in the way before changing anything.
-- An SSH user with sudo rights. Add `--ask-become-pass` if its sudo asks for a password.
+- An SSH user with sudo rights on every node. Add `--ask-become-pass` if its sudo asks for a
+  password (the same one on every node).
 - Keep `--apt-repository-mirror` off on a host using deb822 sources: that option rewrites
   `/etc/apt/sources.list`.
 
@@ -202,16 +212,20 @@ What the install does on the host:
 
 ```
 Usage: ./deploy-to-baremetal [options]
-Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
+Installs yakir on existing Ubuntu hosts: one control-plane node that also runs workloads, and any workers.
 -h                                this is some help text.
---host-ip xxxx                    the host's current address, reached over SSH, default is 192.0.2.10
+--nodes-file xxxx                 YAML file listing the nodes (see the README); without it, the flags marked (single host)
+                                  describe a one-node cluster
+--add-node xxxx                   with --nodes-file, add this worker of the file: refused if it is already a Kubernetes
+                                  node, then the full playbook runs
+--host-ip xxxx                    the host's current address, reached over SSH, default is 192.0.2.10 (single host)
 --ingress-ip xxxx                 a second, free address of the same network: Kubernetes API and HAProxy (80/443),
                                   added to --ingress-interface, default is 192.0.2.250
---ingress-interface xxxx          the host interface (netplan bridge or ethernet) taking the ingress address, default is br0
+--ingress-interface xxxx          the host interface (netplan bridge or ethernet) taking the ingress address, default is br0 (single host)
 --ingress-allow-cidrs a,b         networks allowed to reach the API when ufw is active, default is 192.0.2.0/24
---local-path-dir xxxx             mounted filesystem holding the cluster's volumes (local-path), default is /opt/k8s-pvs
---ssh-user xxxx                   user Ansible connects as (sudo rights needed), default is $USER
---ssh-key xxxx                    private key for that user, default is ssh's own choice
+--local-path-dir xxxx             mounted filesystem holding the cluster's volumes (local-path), default is /opt/k8s-pvs (single host)
+--ssh-user xxxx                   user Ansible connects as (sudo rights needed), default is $USER (single host)
+--ssh-key xxxx                    private key for that user, default is ssh's own choice (single host)
 --ask-become-pass                 prompt for the sudo password, when the user's sudo asks for one
 -c xxx                            CNI plugin, choices are flannel / calico / cilium, default is flannel
 --ansible-path xxxx               override ansible path
@@ -243,7 +257,7 @@ Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
                                   private half of a read-only deploy key of that repository
 --factory-registry xxxx           host name of the registry the factory's builds push to: added to CoreDNS and
                                   named on Argo CD's local cluster Secret (the nodes must already resolve it)
---factory-registry-ip xxxx        the address that name resolves to, default is --host-ip
+--factory-registry-ip xxxx        the address that name resolves to, default is the control-plane node's address
 --cloud-in-k8s                    install the cloud-in-k8s prerequisites (shared CNI directory, Kube-OVN, Multus, CDI, KubeVirt);
                                   once given for a cluster, give it on every later run
 --nat-external-cidr xxxx          network the NAT gateways take their external addresses from: the host's own network,
@@ -256,13 +270,14 @@ Installs yakir as one all-in-one Kubernetes node on an existing Ubuntu host.
 --no-pod-range-check              with --cloud-in-k8s -c cilium, skip that check instead, for nodes spanning several /16s
                                   (reserve every one of them in the platform)
 --gpu                             make the node's AMD GPUs allocatable through DRA (pinned AMD DRA driver, DeviceClass
-                                  gpu.amd.com) and collect their metrics; once given for a cluster, give it on every later run
+                                  gpu.amd.com) and collect their metrics; once given for a cluster, give it on every later run (single host)
 --ansible-tags xxxx               only run the ansible roles with these tags (comma separated), e.g. on a live cluster
 ```
 
 `--gpu` needs nothing else: the monitoring the GPU metrics go to is always deployed. See
 [GPU devices (DRA)](#gpu-devices-dra). The NAT network of `--nat-external-cidr` must contain
-the host and ingress addresses, and the NAT gateways attach through `--ingress-interface`.
+the ingress address and every node's, and the NAT gateways attach through each node's
+default-route interface.
 
 Example
 ```bash
@@ -279,10 +294,58 @@ Roles are replayed on the live node with `--ansible-tags`. The
 kubelet reservations and the NodePort addresses are read at `kubeadm init` only: changing
 them afterwards needs a rebuild.
 
+### Nodes file and adding a node
+
+A nodes file lists the cluster's nodes: `--nodes-file nodes.yml` (ignored by git; see
+[`nodes.yml.example`](nodes.yml.example)). It replaces the single-host flags, which are refused
+alongside it; every other flag stays global.
+
+```yaml
+nodes:
+  - host: 192.0.2.10              # reached over SSH, and the node's registered address
+    role: controlplane+worker     # exactly one, first
+    interface: br0                # the node's uplink; takes --ingress-ip on the control plane
+    local_path_dir: /opt/k8s-pvs  # a dedicated mount holding this node's volumes
+    gpu: true                     # optional, default false
+  - host: 192.0.2.11
+    role: worker
+    interface: eth1
+    local_path_dir: /srv/k8s-pvs
+    ssh_user: ops                 # optional, default $USER
+    ssh_key: ~/.ssh/id_ed25519    # optional, default ssh's own choice
+```
+
+The script checks the file before anything runs (one control plane, first; unique IPv4 hosts;
+interface names; absolute paths), then reads each node's hostname over SSH: nodes are named
+after their host, and two hosts with the same name are refused. Several control-plane nodes
+are not supported.
+
+To add a worker, list it in the file and run with `--add-node <host>` and your usual flags. The
+script refuses a host that is not in the file, or that already has
+`/etc/kubernetes/kubelet.conf`, then runs the whole playbook: the other nodes see no change
+but the new `yakir nodes` firewall rules, the worker joins, the Cilium operator goes to two
+replicas, and local-path learns the worker's directory.
+
+```bash
+./deploy-to-baremetal --nodes-file nodes.yml --add-node 192.0.2.11 <your usual flags>
+kubectl get nodes -o wide
+```
+
+When the new worker has no GPU while another node has, the GPU driver's release is upgraded
+with a node selector, which restarts its kubelet plugin on the GPU nodes: a pod holding a GPU
+claim may then need deleting once so that its claim is prepared again.
+
+Removing a node is by hand: `kubectl drain <node> --ignore-daemonsets --delete-emptydir-data`
+(volumes on it are lost with it), `kubectl delete node <node>`, then the
+[reset](#resetting-a-failed-run) on that host, and remove it from the file. On every remaining
+node, delete the rules naming its address (`sudo ufw status numbered`, then `sudo ufw delete
+<number>` for each `yakir nodes` and `yakir pods to nodes` rule with it, from the highest number
+down): a machine given that address later would otherwise inherit them.
+
 ### Caveats
 
-- **The disk or striped array behind `--local-path-dir` is every volume**: losing it loses every
-  PV. Velero, when configured, is the backup.
+- **The disk or striped array behind a node's `local_path_dir` is every volume of that node**:
+  losing it loses those PVs. Velero, when configured, is the backup.
 - **The node stays down while that filesystem is missing**: the kubelet and cri-o require it
   (`RequiresMountsFor`) and stop when it is unmounted (`BindsTo`), so a boot or an unmount
   without it leaves the cluster stopped rather than creating volumes on the root filesystem.
@@ -292,6 +355,11 @@ them afterwards needs a rebuild.
   be mounted from `/etc/fstab` (or a `.mount` unit): the run refuses a mount systemd has no
   unit for.
 - **No high availability**: upgrades and host reboots take the whole cluster down.
+- **The nodes' network must be trusted**: with several nodes, the tunnels (8472/udp, and
+  6081/udp with `--cloud-in-k8s`) are admitted by source address, which another machine on the
+  same network can forge, and carry pod traffic unencrypted.
+- **Several nodes need Cilium or Flannel**: `-c calico` is refused, its BGP and IP-in-IP traffic
+  is not opened between nodes.
 - **Port 80 serves only ACME challenges**: HAProxy passes a `GET` or `HEAD` on
   `/.well-known/acme-challenge/<token>` (one base64url token, nothing more) to Traefik
   unchanged, for Let's Encrypt HTTP-01, and answers
@@ -303,7 +371,7 @@ them afterwards needs a rebuild.
   inotify instances a user may hold go from the kernel's 128 to 8192
   (`k8s_inotify_max_user_instances`, in `/etc/sysctl.d/60-yakir-inotify.conf`, tag `inotify`):
   every container running as root shares one budget.
-- **The node registers `--host-ip`, never the ingress address**: the kubelet gets
+- **A node registers its host address, never the ingress address**: the kubelet gets
   `--node-ip` in `/etc/default/kubelet` (tag `kubelet-node-ip`; every node registers its own
   host address the same way), because the ingress address sits on the same interface and can come first at
   boot. A node that registered another address before this setting keeps its host-network pods
@@ -747,7 +815,7 @@ comes from this role:
 | `--factory-deployments-repo` | `gitops_apps_repo_url`, the deployments repository as Argo CD reads it |
 | `--factory-deployments-ssh-key` | `gitops_apps_repo_ssh_key`, the private half of a **read-only** deploy key, a path on the controller |
 | `--factory-registry` | `gitops_factory_registry`, the host name of the registry the builds push to |
-| `--factory-registry-ip` | `gitops_factory_registry_ip`, its address (bare metal: `--host-ip` by default) |
+| `--factory-registry-ip` | `gitops_factory_registry_ip`, its address (by default the control-plane node's address) |
 
 The two repository flags go together, and so do the two registry flags (the scripts refuse
 half a pair), each with `--gitops-repo`. Like the runner flags, keep them in the wrapper: a
@@ -946,7 +1014,7 @@ yours, so nothing about it is in this repository. Describe it with three flags, 
 or none (without them no external network is created):
 
 - `--nat-external-cidr` and `--nat-external-gateway`: the network the nodes themselves are
-  on, and its router. The gateways reach it through the nodes' interface, so it cannot be
+  on, and its router. The gateways reach it through the nodes' default-route interface, so it cannot be
   any other network: give the node network's own CIDR, not a range routed elsewhere. The
   script refuses a CIDR that does not contain the control-plane address and every node.
 - `--nat-external-exclude-ips`: every address of that network that is **not** for NAT
@@ -961,7 +1029,9 @@ or none (without them no external network is created):
 --nat-external-exclude-ips 192.0.2.1..192.0.2.199
 ```
 
-The gateways attach through macvlan on the nodes' interface, so each one shows a MAC address
+The attachment names no interface, since uplinks differ per node: macvlan then takes each
+node's default-route interface, and the run refuses a node whose `interface` is not that one.
+The gateways attach through macvlan there, so each one shows a MAC address
 of its own on that network. A plain Linux bridge on the host lets them through; a
 switch or a virtual network that filters MAC addresses per port silently drops their traffic.
 The resulting NetworkAttachmentDefinition and Subnet are both named
@@ -1087,8 +1157,11 @@ a pod claims GPUs with a ResourceClaim, and the container runtime injects their 
 through CDI. No hostPath, no privileged pod, no PCI address in a manifest. The `gpu` role
 (tag `gpu`) does the following:
 
+- **GPU nodes**: with a nodes file, the nodes with `gpu: true`; with the single-host flags,
+  the node, when `--gpu` is given. They are labelled `node-restriction.kubernetes.io/yakir-gpu=true` (the others lose the
+  label), and when some node has no GPU the driver's kubelet plugin runs only on the labelled ones.
 - **Checks first, installs nothing on failure**: the API server serves `resource.k8s.io/v1`,
-  every node has the `amdgpu` kernel driver loaded (`/sys/class/kfd`), and cri-o on every node
+  every GPU node has the `amdgpu` kernel driver loaded (`/sys/class/kfd`), and cri-o on every GPU node
   lists `/var/run/cdi` (or `/run/cdi`) in its `cdi_spec_dirs` (`crio status config`). That is
   cri-o's default; the driver writes its CDI specs there. The chart archive is checked before
   anything is applied to the cluster.

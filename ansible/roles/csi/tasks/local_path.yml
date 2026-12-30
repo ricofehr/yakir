@@ -24,12 +24,20 @@
   loop_control:
     label: "{{ item.kind }}/{{ item.metadata.name }}"
   vars:
+    # Only the nodes whose directory differs: a cluster with one directory keeps
+    # the map it had, a single default entry.
+    csi_local_path_other_dirs: >-
+      {{ csi_local_path_node_dirs | dict2items | rejectattr('value', 'equalto', csi_local_path_dir) | list }}
+    csi_local_path_node_entries: >-
+      {{ dict(csi_local_path_other_dirs | map(attribute='key')
+              | zip(csi_local_path_other_dirs | map(attribute='value') | batch(1)))
+         | dict2items(key_name='node', value_name='paths') }}
     csi_local_path_overrides:
       ConfigMap:
         data:
           config.json: >-
-            {{ {'nodePathMap': [{'node': 'DEFAULT_PATH_FOR_NON_LISTED_NODES',
-                                 'paths': [csi_local_path_dir]}]} | to_json }}
+            {{ {'nodePathMap': [{'node': 'DEFAULT_PATH_FOR_NON_LISTED_NODES', 'paths': [csi_local_path_dir]}]
+                               + csi_local_path_node_entries} | to_json }}
       StorageClass:
         metadata:
           annotations:

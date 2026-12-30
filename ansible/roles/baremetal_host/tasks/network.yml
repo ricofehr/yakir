@@ -14,16 +14,16 @@
     mode: "0600"
   notify: Generate the networkd configuration from netplan
 
-- name: Read the addresses of {{ baremetal_host_ingress_interface }}
+- name: Read the addresses of {{ baremetal_host_interface }}
   ansible.builtin.command:
-    argv: [ip, -4, -o, addr, show, dev, "{{ baremetal_host_ingress_interface }}"]
+    argv: [ip, -4, -o, addr, show, dev, "{{ baremetal_host_interface }}"]
   register: baremetal_host_addresses
   changed_when: false
 
 - name: Add the ingress address to the running interface
   become: true
   ansible.builtin.command:
-    argv: [ip, addr, add, "{{ baremetal_host_ingress_ip }}/32", dev, "{{ baremetal_host_ingress_interface }}"]
+    argv: [ip, addr, add, "{{ baremetal_host_ingress_ip }}/32", dev, "{{ baremetal_host_interface }}"]
   when: (' ' ~ baremetal_host_ingress_ip ~ '/') not in baremetal_host_addresses.stdout
   changed_when: true
 

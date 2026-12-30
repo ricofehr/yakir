@@ -1,6 +1,8 @@
 ---
 
 csi_local_path_dir: "{{ global_local_path_dir }}"
+csi_local_path_node_dirs: >-
+  {{ dict(global_k8s_hosts | zip(global_k8s_hosts | map('extract', hostvars, 'yakir_local_path_dir'))) }}
 csi_local_path_version: "{{ global_local_path_version }}"
 
 ...

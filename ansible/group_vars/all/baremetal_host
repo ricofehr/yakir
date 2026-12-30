@@ -3,7 +3,19 @@
 baremetal_host_ingress_ip: "{{ global_controlplane_endpoint_ip }}"
 # The first manager alone holds the API and ingress address.
 baremetal_host_ingress_holder: "{{ inventory_hostname == global_man01_hostname }}"
-baremetal_host_local_path_dir: "{{ global_local_path_dir }}"
+# Each node's own uplink and volume directory, from the inventory.
+baremetal_host_interface: "{{ yakir_interface }}"
+baremetal_host_local_path_dir: "{{ yakir_local_path_dir }}"
+# The other nodes' addresses, admitted to this node's cluster ports.
+baremetal_host_peers: >-
+  {{ (global_k8s_managers + global_k8s_nodes) | map(attribute='ip') | reject('equalto', ansible_host) | list }}
+baremetal_host_peer_ports: >-
+  {{ baremetal_host_node_ports
+     + (baremetal_host_controlplane_ports if baremetal_host_ingress_holder | bool else [])
+     + ((baremetal_host_kube_ovn_node_ports
+         + (baremetal_host_kube_ovn_controlplane_ports if baremetal_host_ingress_holder | bool else []))
+        if global_cloud_in_k8s_enabled | bool else []) }}
+
 # Sources the host firewall admits: the pod CIDR (kubeadm's podSubnet) and, with
 # the cloud-in-k8s prerequisites, Kube-OVN's join network (kube_ovn_join_cidr),
 # through which the node reaches its pods on ovn0.

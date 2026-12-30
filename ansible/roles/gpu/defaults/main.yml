@@ -6,8 +6,13 @@ gpu_install_timeout: "10m0s"
 # Where the leader keeps the chart archive between runs.
 gpu_chart_dir: "{{ ansible_facts['env']['HOME'] }}/.k8s-gpu-dra-driver"
 # The nodes the driver runs on: each must have amdgpu loaded and a container
-# runtime injecting the CDI specs the driver writes.
+# runtime injecting the CDI specs the driver writes. They are labelled
+# gpu_node_label=true, the others lose that label. Under the node-restriction
+# prefix, which a node's own kubelet may not set: a node cannot pull the
+# privileged plugin onto itself.
 gpu_hosts: "{{ (groups['managers'] | default([])) + (groups['nodes'] | default([])) }}"
+gpu_other_hosts: []
+gpu_node_label: "node-restriction.kubernetes.io/yakir-gpu"
 # How long the driver may take to publish its devices once its pods are ready.
 gpu_publish_retries: 30
 gpu_publish_delay: 10

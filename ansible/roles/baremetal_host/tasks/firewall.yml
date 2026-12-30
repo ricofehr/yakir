@@ -22,11 +22,31 @@
       community.general.ufw:
         rule: deny
         direction: in
-        interface: "{{ baremetal_host_ingress_interface }}"
+        interface: "{{ baremetal_host_interface }}"
         from_ip: "{{ item }}"
         insert: 1
         comment: yakir pod spoofing
       loop: "{{ baremetal_host_pod_cidrs }}"
+
+    # Pod traffic to another node is masqueraded to this node's address on the
+    # way out, so the other node's yakir nodes rules would admit it. Refused
+    # here, while its source is still a pod address: pods keep only the ports
+    # of baremetal_host_pod_ports on the other nodes, as on their own. Every
+    # node-to-node port, whichever of them the other node opens.
+    - name: Refuse pods the other nodes' tunnel, health and database ports
+      community.general.ufw:
+        rule: deny
+        route: true
+        proto: "{{ item.2.proto }}"
+        from_ip: "{{ item.0 }}"
+        to_ip: "{{ item.1 }}"
+        to_port: "{{ item.2.port }}"
+        insert: 1
+        comment: yakir pods to nodes
+      loop: >-
+        {{ baremetal_host_pod_cidrs | product(baremetal_host_peers, baremetal_host_pod_denied_peer_ports) | list }}
+      loop_control:
+        label: "{{ item.0 }} -> {{ item.1 }}:{{ item.2.port }}/{{ item.2.proto }}"
 
     - name: Let pods reach the host's cluster ports
       community.general.ufw:
@@ -45,6 +65,19 @@
         from_ip: "{{ item }}"
         comment: yakir pods
       loop: "{{ baremetal_host_pod_cidrs }}"
+
+    # Only from the other nodes' own addresses: the LAN at large gets none of
+    # these ports.
+    - name: Let the other nodes reach this node's cluster ports
+      community.general.ufw:
+        rule: allow
+        proto: "{{ item.1.proto }}"
+        from_ip: "{{ item.0 }}"
+        to_port: "{{ item.1.port }}"
+        comment: yakir nodes
+      loop: "{{ baremetal_host_peers | product(baremetal_host_peer_ports) | list }}"
+      loop_control:
+        label: "{{ item.0 }} -> {{ item.1.port }}/{{ item.1.proto }}"
 
     - name: Open HTTP and HTTPS on the ingress address to everyone
       community.general.ufw:

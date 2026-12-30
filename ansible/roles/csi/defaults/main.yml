@@ -3,6 +3,9 @@
 # local-path: volumes as directories of the node they are first used on.
 csi_local_path_version: "v0.0.38"
 csi_local_path_dir: "/opt/k8s-pvs"
+# Node name -> its volume directory. A node not listed, or listed with the
+# default, uses csi_local_path_dir.
+csi_local_path_node_dirs: {}
 csi_local_path_namespace: "local-path-storage"
 csi_local_path_storage_class: "local-path"
 # A tag can be moved: the manifest is applied only when it is the one this role
