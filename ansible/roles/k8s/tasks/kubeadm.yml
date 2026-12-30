@@ -58,10 +58,15 @@
   register: k8s_token_print
   delegate_to: "{{ k8s_man01_hostname }}"
   changed_when: false
+  no_log: true
 
+# Joining managers only: it re-uploads the control plane's certificates, which
+# a worker never needs.
 - name: Get certificate key
   become: true
-  when: inventory_hostname != k8s_man01_hostname
+  when:
+    - inventory_hostname != k8s_man01_hostname
+    - k8s_managers_group_name in group_names
   ansible.builtin.shell: |
     set -e -o pipefail
     kubeadm init phase upload-certs --upload-certs | tail -n 1 | tr -d "\n"
@@ -70,13 +75,15 @@
   register: k8s_cert_key
   delegate_to: "{{ k8s_man01_hostname }}"
   changed_when: false
+  no_log: true
 
 - name: Set kubeadm template variables
   when: inventory_hostname != k8s_man01_hostname
+  no_log: true
   ansible.builtin.set_fact:
     k8s_token: "{{ k8s_token_print.stdout.split(' ')[0] }}"
     k8s_cert_hash: "{{ k8s_token_print.stdout.split(' ')[1] }}"
-    k8s_cert_key: "{{ k8s_cert_key.stdout }}"
+    k8s_cert_key: "{{ k8s_cert_key.stdout | default('') }}"
 
 - name: Generate kubeadm.conf for joined nodes
   become: true

@@ -29,7 +29,7 @@
   ansible.builtin.import_tasks: kubelet_limits.yml
   tags: ["kubelet-limits"]
 
-- name: Let the control plane schedule workloads on a cluster without workers
+- name: Let a controlplane+worker node schedule workloads
   when:
     - k8s_managers_group_name in group_names
     - k8s_controlplane_schedulable | bool

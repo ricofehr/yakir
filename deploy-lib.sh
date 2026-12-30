@@ -85,6 +85,42 @@ check_nat_external_network() {
   done
 }
 
+# Checks how the nodes are given, from NODES_FILE, ADD_NODE and ANSIBLE_TAGS; the arguments
+# are the single-host flags given on the command line, which a nodes file
+# replaces.
+check_nodes_flags() {
+  if [[ -n "$NODES_FILE" ]]; then
+    if (($# > 0)); then
+      echo "--nodes-file and $* exclude each other: give these per node in the file"
+      deployhelp
+    fi
+    if [[ ! -r "$NODES_FILE" ]]; then
+      echo "cannot read $NODES_FILE"
+      deployhelp
+    fi
+  fi
+  if [[ -n "$ADD_NODE" ]] && { [[ -z "$NODES_FILE" ]] || ! is_ipv4 "$ADD_NODE"; }; then
+    echo "--add-node takes the address of a worker listed in --nodes-file: '$ADD_NODE'"
+    deployhelp
+  fi
+  # A new node needs every role: a tag-scoped run would half-install it.
+  if [[ -n "$ADD_NODE" && -n "$ANSIBLE_TAGS" ]]; then
+    echo "--add-node runs the whole playbook: leave --ansible-tags out"
+    deployhelp
+  fi
+}
+
+# Refuses a CNI plugin that the host firewall does not let across nodes, given
+# by CNI_PLUGIN; the argument is the node count. Calico peers over BGP (179/tcp)
+# and tunnels over IP-in-IP, which the yakir nodes rules do not open; Flannel
+# and Cilium tunnel over VXLAN (8472/udp), which they do.
+check_cni_for_nodes() {
+  if (($1 > 1)) && [[ "$CNI_PLUGIN" == "calico" ]]; then
+    echo "-c calico is not supported with several nodes: use cilium or flannel"
+    deployhelp
+  fi
+}
+
 # Checks --reserved-pod-range and --no-pod-range-check, given by
 # RESERVED_POD_RANGE, NO_POD_RANGE_CHECK, CLOUD_IN_K8S and CNI_PLUGIN. The
 # platform is told which pod addresses to keep tenant subnets off; the cni role

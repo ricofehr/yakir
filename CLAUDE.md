@@ -19,13 +19,16 @@ removed in v2.0.0; v1.24.0 is the last release that carries them.
   lock its owner out: no `AllowUsers`/`Match` block, listen address or port in
   the SSH drop-in, no change to the host's SSH firewall rules.
 - **Topology from the inventory.** `group_vars/all/topology` reads the
-  managers and workers from the `managers` and `nodes` groups. The control
-  plane's taint follows the worker count and Cilium's operator replicas the
-  node count. Only the first manager takes the ingress address, its port
-  checks and firewall rules, and runs HAProxy.
-- `deploy-to-baremetal` generates `ansible/baremetalinventory`. It is
-  gitignored — never commit it, never hand-edit it. `deploy-lib.sh` holds the
-  address checks the script sources.
+  managers and workers from the `managers` and `nodes` groups, and each
+  host's `yakir_role`, `yakir_interface`, `yakir_local_path_dir` and
+  `yakir_gpu`. The control plane's taint follows its role
+  (`controlplane+worker` stays schedulable whatever the worker count) and
+  Cilium's operator replicas the node count. Only the first manager takes the
+  ingress address, its port checks and firewall rules, and runs HAProxy.
+- `deploy-to-baremetal` generates `ansible/baremetalinventory` through
+  `deploy-nodes.py`, from the operator's nodes file (`--nodes-file`, also
+  gitignored) or the single-host flags. Never commit either, never hand-edit
+  the inventory. `deploy-lib.sh` holds the address checks the script sources.
 
 ## Commands
 
@@ -33,6 +36,8 @@ removed in v2.0.0; v1.24.0 is the last release that carries them.
 cd ansible && ansible-lint          # the gate; must be clean at profile "production"
 cd ansible && ansible-galaxy collection install -r requirements.yml -p ./collections
 shellcheck -x deploy-to-baremetal deploy-lib.sh   # must stay clean
+python3 -m unittest discover -s tests   # deploy-nodes.py (needs PyYAML); flake8, black --check, isort --check-only clean
+tests/deploy-lib-test.sh            # the node, CNI and NAT checks of deploy-lib.sh; must pass
 .github/scripts/release-test.sh     # the release rules (bump, pending, notes, fold); must pass
 ```
 
@@ -46,7 +51,8 @@ CI (`.github/workflows/ansible-lint.yml`, job `build`) copies `ansible/.ansible-
 Local and CI invocations differ; local is the one you can actually run. The `lint` job
 (`.github/workflows/lint.yml`) runs shellcheck on every tracked `*.sh`, plus
 `shellcheck -x deploy-to-baremetal deploy-lib.sh .claude/scripts/base-ref`,
-then `.github/scripts/release-test.sh`.
+`tests/deploy-lib-test.sh`, flake8/black/isort and the unit tests of `deploy-nodes.py`, then
+`.github/scripts/release-test.sh`.
 
 ## Layout that matters
 
@@ -101,7 +107,7 @@ set (`backup`, `gitops`). Preserve those guards when editing.
   `exclude_paths`.
 - **Collections are pinned** in `requirements.yml`. Don't float a version to
   make something work; the pin is the reproducibility guarantee.
-- **Never commit** `ansible/baremetalinventory`,
+- **Never commit** `ansible/baremetalinventory`, `nodes.yml`,
   `ansible/group_vars/master/passwords`, or what a pre-v2.0.0 checkout left
   behind (`Vagrantfile`, `.vagrant/`, `ansible/inventory`, `ansible/tfinventory`,
   `ansible/sizing_vars.yml`, `tf/`, `*.tfstate`, `*.tfvars`). All are

@@ -16,8 +16,12 @@ ansible/group_vars/master/passwords
 # ansible retry file
 ansible/playbook.retry
 
-# ansible inventory
+# ansible inventory, and the nodes file it is written from (yours, not the repo's)
 ansible/baremetalinventory
+/nodes*.yml
+
+# python caches
+__pycache__/
 
 # vim tmp files
 *.swp

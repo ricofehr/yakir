@@ -1,5 +1,6 @@
 ---
 
 multus_version: "{{ global_multus_version }}"
+multus_hosts: "{{ global_k8s_hosts }}"
 
 ...

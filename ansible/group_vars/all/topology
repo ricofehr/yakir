@@ -12,6 +12,14 @@ global_k8s_nodes: >-
           | zip(groups[global_nodes_group_name] | default([]) | map('extract', hostvars, 'ansible_host')))
      | dict2items(key_name='name', value_name='ip') }}
 
+# The inventory deploy-to-baremetal writes gives every host its role, uplink
+# interface, volume directory and whether it carries GPUs (yakir_* variables).
+global_k8s_hosts: >-
+  {{ (groups[global_managers_group_name] | default([])) + (groups[global_nodes_group_name] | default([])) }}
+global_gpu_hosts: >-
+  {{ global_k8s_hosts | zip(global_k8s_hosts | map('extract', hostvars, 'yakir_gpu') | map('bool'))
+     | selectattr(1) | map(attribute=0) | list }}
+
 global_man01_hostname: "{{ global_k8s_managers[0]['name'] }}"
 global_man01_ip: "{{ global_k8s_managers[0]['ip'] }}"
 

@@ -1,5 +1,7 @@
 ---
 
 gpu_dra_driver_version: "{{ global_gpu_dra_driver_version }}"
+gpu_hosts: "{{ global_gpu_hosts }}"
+gpu_other_hosts: "{{ global_k8s_hosts | difference(global_gpu_hosts) }}"
 
 ...

@@ -96,8 +96,22 @@
           name: "{{ gpu_namespace }}"
           pod-security.kubernetes.io/enforce: privileged
 
+- name: Label the GPU nodes
+  kubernetes.core.k8s:
+    state: patched
+    kind: Node
+    name: "{{ item.0 }}"
+    # One expression, so a null value stays null: the patch then removes the label.
+    definition: "{{ {'metadata': {'labels': {gpu_node_label: item.1}}} }}"
+  loop: "{{ gpu_hosts | product(['true']) | list + gpu_other_hosts | product([None]) | list }}"
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1 | default('no label', true) }}"
+
 # No extended resource: a GPU is taken through a ResourceClaim only, never by a
-# stray amd.com/gpu limit. No webhook, no partitioning: whole cards only.
+# stray amd.com/gpu limit. No webhook, no partitioning: whole cards only. The
+# kubelet plugin is kept to the GPU nodes only when some node has none: on a
+# node without amdgpu its init container would wait forever. A cluster of GPU
+# nodes keeps the release's values as they were, so a replay changes nothing.
 - name: Deploy the AMD GPU DRA driver
   kubernetes.core.helm:
     name: "{{ gpu_chart }}"
@@ -108,10 +122,9 @@
     values:
       image:
         tag: "{{ gpu_driver_image_tag }}"
-      kubeletPlugin:
-        containers:
-          init:
-            image: "{{ gpu_init_image }}"
+      kubeletPlugin: >-
+        {{ {'containers': {'init': {'image': gpu_init_image}}}
+           | combine({'nodeSelector': {gpu_node_label: 'true'}} if gpu_other_hosts | length > 0 else {}) }}
       deviceClass:
         create: true
         extendedResourceName: ""

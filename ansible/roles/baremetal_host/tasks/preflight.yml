@@ -1,19 +1,20 @@
 ---
 
-- name: Refuse a run without an ingress address or interface
+- name: Refuse a run without an ingress address or uplink interface
   ansible.builtin.assert:
     that:
       - baremetal_host_ingress_ip | length > 0
-      - baremetal_host_ingress_interface | length > 0
+      - baremetal_host_interface | length > 0
     fail_msg: >-
-      baremetal_host_ingress_ip and baremetal_host_ingress_interface must both be
-      set (deploy-to-baremetal --ingress-ip and --ingress-interface).
+      baremetal_host_ingress_ip and baremetal_host_interface must both be
+      set (deploy-to-baremetal --ingress-ip, and --ingress-interface or the
+      nodes file's interface).
 
-- name: Refuse an ingress interface the host does not have
+- name: Refuse an uplink interface the host does not have
   ansible.builtin.assert:
-    that: baremetal_host_ingress_interface in ansible_facts['interfaces']
+    that: baremetal_host_interface in ansible_facts['interfaces']
     fail_msg: >-
-      The host has no interface '{{ baremetal_host_ingress_interface }}'
+      The host has no interface '{{ baremetal_host_interface }}'
       (it has {{ ansible_facts['interfaces'] | sort | join(', ') }}). Nothing was changed.
 
 - name: Refuse a local-path directory that is not a mounted filesystem
@@ -60,26 +61,26 @@
       ansible.builtin.set_fact:
         baremetal_host_netplan_section: >-
           {{ {'bridge': 'bridges', 'ether': 'ethernets'}.get(
-               ansible_facts[baremetal_host_ingress_interface | replace('-', '_')]['type'], '') }}
+               ansible_facts[baremetal_host_interface | replace('-', '_')]['type'], '') }}
 
     - name: Refuse an ingress interface that is neither a bridge nor an ethernet
       ansible.builtin.assert:
         that: baremetal_host_netplan_section | length > 0
         fail_msg: >-
-          {{ baremetal_host_ingress_interface }} is of type
-          '{{ ansible_facts[baremetal_host_ingress_interface | replace('-', '_')]['type'] }}':
+          {{ baremetal_host_interface }} is of type
+          '{{ ansible_facts[baremetal_host_interface | replace('-', '_')]['type'] }}':
           only a bridge or an ethernet interface can take the ingress address. Nothing was changed.
 
     - name: Read the netplan definition of the ingress interface
       become: true
       ansible.builtin.command:
-        argv: [netplan, get, "{{ baremetal_host_netplan_section }}.{{ baremetal_host_ingress_interface }}"]
+        argv: [netplan, get, "{{ baremetal_host_netplan_section }}.{{ baremetal_host_interface }}"]
       register: baremetal_host_netplan_definition
       changed_when: false
 
     - name: Read whether networkd manages the ingress interface
       ansible.builtin.command:
-        argv: [networkctl, list, --no-legend, --no-pager, "{{ baremetal_host_ingress_interface }}"]
+        argv: [networkctl, list, --no-legend, --no-pager, "{{ baremetal_host_interface }}"]
       register: baremetal_host_networkd_link
       changed_when: false
       failed_when: false
@@ -94,7 +95,7 @@
           - baremetal_host_networkd_link.rc == 0
           - "'configured' in baremetal_host_networkd_link.stdout.split()"
         fail_msg: >-
-          {{ baremetal_host_ingress_interface }} must be described in netplan under
+          {{ baremetal_host_interface }} must be described in netplan under
           {{ baremetal_host_netplan_section }} and configured by systemd-networkd
           (networkctl says: '{{ baremetal_host_networkd_link.stdout | trim }}'). Nothing was changed.
 
@@ -144,7 +145,7 @@
     - name: Look for another machine answering on the ingress address
       become: true
       ansible.builtin.command:
-        argv: [arping, -D, -c, "2", -w, "3", -I, "{{ baremetal_host_ingress_interface }}", "{{ baremetal_host_ingress_ip }}"]
+        argv: [arping, -D, -c, "2", -w, "3", -I, "{{ baremetal_host_interface }}", "{{ baremetal_host_ingress_ip }}"]
       register: baremetal_host_arping
       changed_when: false
       failed_when: baremetal_host_arping.rc not in [0, 1]

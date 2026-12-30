@@ -2,7 +2,10 @@
 
 # No IPAM on the attachment: a NAT gateway takes no address of its own on the
 # external network, only the ones Kube-OVN allocates from the subnet below.
-- name: Attach NAT gateways to the external network through the nodes' interface
+# No master either: a NetworkAttachmentDefinition is cluster-wide while uplinks
+# differ per node, and macvlan without one takes the node's default-route
+# interface (the baremetal_host preflight checks it is the node's uplink).
+- name: Attach NAT gateways to the external network through each node's default-route interface
   kubernetes.core.k8s:
     state: present
     definition:
@@ -17,7 +20,6 @@
     multus_external_attachment:
       cniVersion: "0.3.1"
       type: macvlan
-      master: "{{ multus_external_interface }}"
       mode: bridge
   when: multus_external_cidr != ''
 

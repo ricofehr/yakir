@@ -13,7 +13,7 @@
   register: k8s_controlplane_taint
   changed_when: false
 
-- name: Remove the control-plane taint so the only node runs the workloads
+- name: Remove the control-plane taint so this node runs workloads too
   ansible.builtin.command:
     argv: [kubectl, taint, node, "{{ inventory_hostname }}", "node-role.kubernetes.io/control-plane:NoSchedule-"]
   when: "'NoSchedule' in k8s_controlplane_taint.stdout.split()"

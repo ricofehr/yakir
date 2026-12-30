@@ -4,6 +4,6 @@
 network:
   version: 2
   {{ baremetal_host_netplan_section }}:
-    {{ baremetal_host_ingress_interface }}:
+    {{ baremetal_host_interface }}:
       addresses:
         - "{{ baremetal_host_ingress_ip }}/32"
