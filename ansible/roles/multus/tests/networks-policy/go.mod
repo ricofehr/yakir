@@ -3,7 +3,7 @@ module github.com/ricofehr/yakir/networks-policy-check
 go 1.27.4
 
 require (
-	cel.dev/cel-go v0.33.4
+	cel.dev/cel-go v0.33.5
 	gopkg.in/yaml.v3 v3.0.1
 )
 
