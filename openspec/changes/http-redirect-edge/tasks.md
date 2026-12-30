@@ -12,4 +12,5 @@
 
 ## 3. Live check (after merge, with the owner's go)
 
-- [ ] 3.1 `deploy-yakir --ansible-tags haproxy` on the bare-metal host: `http://<app host>/` answers `301` to https, a token-shaped request under `/.well-known/acme-challenge/` reaches Traefik (`404` from Traefik, no redirect), `curl --path-as-is` on `/.well-known/acme-challenge/../../` with an application host answers `301`, https unchanged, and a second run changes nothing
+- [x] 3.1 `deploy-yakir --ansible-tags haproxy` on the bare-metal host: `http://<app host>/` answers `301` to https, a token-shaped request under `/.well-known/acme-challenge/` reaches Traefik (`404` from Traefik, no redirect), `curl --path-as-is` on `/.well-known/acme-challenge/../../` with an application host answers `301`, https unchanged, and a second run changes nothing
+  - Done: before, an application's login page answered `200` on port 80; after, `301` to https with the query kept. A token-shaped challenge path reached the application through Traefik with no redirect (its Ingress catches every path, so it answered rather than Traefik's `404`; a solver Ingress takes that exact path during issuance). `../` and `%2e%2e` probes got `301`, https unchanged, second run `changed=0`, log lines without query string
