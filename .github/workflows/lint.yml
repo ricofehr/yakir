@@ -13,12 +13,29 @@ permissions:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    # The cluster's ARC runners: GitHub's stock runner image, with no shellcheck.
+    runs-on: yakir
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Pinned upstream release, checked by digest (the runner image's apt
+      # only has shellcheck 0.9.0).
+      - name: Install shellcheck
+        env:
+          SHELLCHECK_VERSION: v0.12.0
+          SHELLCHECK_SHA256: 11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
+        run: |
+          set -euo pipefail
+          archive="shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/$archive"
+          echo "${SHELLCHECK_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/$archive" -C /usr/local/bin --strip-components=1 \
+            "shellcheck-${SHELLCHECK_VERSION}/shellcheck"
+          shellcheck --version
       - name: Shell lint
         run: |
           git ls-files -z '*.sh' '*.bash' | xargs -0 -r shellcheck

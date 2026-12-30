@@ -1,22 +1,35 @@
+# The Ansible lint, with the command a local run uses (CLAUDE.md). The
+# collections come from Galaxy, or from GitHub when Galaxy fails
+# (.github/scripts/install-collections.sh), so a Galaxy outage does not turn
+# this check red.
 name: Linter
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    name: Ansible Lint # Naming the build is important to use it as a status check
-    runs-on: ubuntu-latest
-
+    name: Ansible Lint # The status check's name: keep it
+    # The cluster's ARC runners: GitHub's stock runner image, with no python3.
+    runs-on: yakir
+    timeout-minutes: 20
     steps:
-      # Important: This sets up your GITHUB_WORKSPACE environment variable
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # needed for progressive mode to work
+          persist-credentials: false
 
-      - name: copy .ansible-lint
-        shell: bash
-        run: |
-          cp ansible/.ansible-lint .
-          cp ansible/requirements.yml .
+      - name: Install python3
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install ansible-core and ansible-lint
+        run: pip install -r requirements.txt
+
+      - name: Install the pinned collections
+        run: .github/scripts/install-collections.sh
 
       - name: Run ansible-lint
-        uses: ansible/ansible-lint@v26.11.1
+        working-directory: ansible
+        run: ansible-lint --offline
