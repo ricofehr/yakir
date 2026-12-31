@@ -1,0 +1,130 @@
+---
+
+# etcd runs as its own system user (CIS 1.1.12), not root. Everything here must
+# hold before kubeadm first starts etcd: the data directory and the patch now,
+# the certificates in kubeadm.yml between kubeadm's certs phase and init/join.
+- name: Look for an existing etcd account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ k8s_etcd_user }}"
+    fail_key: false
+
+# A host that already has an etcd account keeps it as it is: no group, shell
+# or home change on a shared host.
+- name: Create the etcd group
+  when: ansible_facts['getent_passwd'][k8s_etcd_user] is none
+  become: true
+  ansible.builtin.group:
+    name: "{{ k8s_etcd_user }}"
+    system: true
+
+- name: Create the etcd system user, without a login shell
+  when: ansible_facts['getent_passwd'][k8s_etcd_user] is none
+  become: true
+  ansible.builtin.user:
+    name: "{{ k8s_etcd_user }}"
+    group: "{{ k8s_etcd_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ k8s_etcd_data_dir }}"
+    create_home: false
+
+- name: Read the etcd account's UID and GID
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ k8s_etcd_user }}"
+
+- name: Remember the etcd account's UID and GID
+  ansible.builtin.set_fact:
+    k8s_etcd_uid: "{{ ansible_facts['getent_passwd'][k8s_etcd_user][1] }}"
+    k8s_etcd_gid: "{{ ansible_facts['getent_passwd'][k8s_etcd_user][2] }}"
+
+# The account owns the cluster's datastore, every Secret included: an existing
+# one is reused only if it is a system account nobody logs in with.
+- name: Refuse an etcd account someone can log in with
+  ansible.builtin.assert:
+    that:
+      - k8s_etcd_uid | int < 1000
+      - ansible_facts['getent_passwd'][k8s_etcd_user][5] in k8s_etcd_no_login_shells
+    fail_msg: >-
+      The host's '{{ k8s_etcd_user }}' account (UID {{ k8s_etcd_uid }}, shell
+      {{ ansible_facts['getent_passwd'][k8s_etcd_user][5] }}) is not a system account without a login
+      shell, and etcd would run as it. Rename that account, or set k8s_etcd_user to a free name.
+    quiet: true
+
+# Not recursive: only the directory itself. kubeadm's preflight wants it empty
+# on a new member and keeps the owner of a directory that exists.
+- name: Give etcd its data directory
+  become: true
+  ansible.builtin.file:
+    path: "{{ k8s_etcd_data_dir }}"
+    state: directory
+    owner: "{{ k8s_etcd_uid }}"
+    group: "{{ k8s_etcd_gid }}"
+    mode: '0700'
+
+# kubeadm's PKI directory stays root's (CIS 1.1.19): etcd reads copies of its
+# certificates from here, root's directory, which only its group may enter.
+- name: Create the directory etcd reads its certificates from
+  become: true
+  ansible.builtin.file:
+    path: "{{ k8s_etcd_tls_dir }}"
+    state: directory
+    owner: root
+    group: "{{ k8s_etcd_gid }}"
+    mode: '0750'
+
+- name: Install the script that copies etcd's certificates
+  become: true
+  ansible.builtin.template:
+    src: templates/yakir-etcd-tls-sync.sh.j2
+    dest: "{{ k8s_etcd_tls_sync_script }}"
+    owner: root
+    group: root
+    mode: '0755'
+
+# A renewal (kubeadm certs renew, kubeadm upgrade) rewrites kubeadm's files
+# outside any run: the path unit copies them again for etcd.
+- name: Install the units that copy etcd's certificates when kubeadm rewrites them
+  become: true
+  ansible.builtin.template:
+    src: "templates/{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ k8s_etcd_tls_sync_units }}"
+  register: k8s_etcd_tls_sync_unit_files
+
+# systemd drops a change made while the copy runs (renew all writes the peer
+# and server files in turn): the timer catches whatever the path unit missed.
+- name: Watch etcd's certificates in kubeadm's PKI directory, and check them hourly
+  become: true
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    daemon_reload: "{{ k8s_etcd_tls_sync_unit_files is changed }}"
+    enabled: true
+    state: started
+  loop: ["yakir-etcd-tls-sync.path", "yakir-etcd-tls-sync.timer"]
+
+- name: Create kubeadm's patch directory
+  become: true
+  ansible.builtin.file:
+    path: "{{ k8s_patches_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+# The UID and GID are this host's: a fixed number could collide with an account
+# of a shared host, and the patch is read on this node only.
+- name: Run etcd as the etcd user through a kubeadm patch
+  become: true
+  ansible.builtin.template:
+    src: templates/etcd+strategic.yaml.j2
+    dest: "{{ k8s_patches_dir }}/etcd+strategic.yaml"
+    owner: root
+    group: root
+    mode: '0644'
+
+...

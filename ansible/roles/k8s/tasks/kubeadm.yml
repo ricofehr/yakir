@@ -17,14 +17,40 @@
     k8s_pod_cidr_octets: "{{ k8s_pod_cidr.split('/')[0].split('.') | map('int') | list }}"
   run_once: true
 
+# kubeadm.conf holds the bootstrap token, and on managers the key that decrypts
+# the shared CAs: root only.
 - name: Generate kubeadm.conf for first manager node
   become: true
   when: k8s_managers_group_name in group_names
   ansible.builtin.template:
     src: templates/kubeadm.conf.j2
     dest: /etc/kubernetes/kubeadm.conf
-    mode: '0644'
+    owner: root
+    group: root
+    mode: '0600'
     force: false
+  run_once: true
+  delegate_to: "{{ k8s_man01_hostname }}"
+
+# kubeadm init starts etcd in the same command, as the etcd user (the patch of
+# etcd_user.yml), on its own copies of its certificates: they must exist
+# before that. The certs phase makes kubeadm's files now, which init then
+# uses, and the sync script copies etcd's.
+- name: Create the first manager's certificates before etcd starts
+  become: true
+  when: k8s_managers_group_name in group_names
+  ansible.builtin.command: kubeadm init phase certs all --config /etc/kubernetes/kubeadm.conf
+  args:
+    creates: "{{ k8s_etcd_pki_dir }}/server.key"
+  run_once: true
+  delegate_to: "{{ k8s_man01_hostname }}"
+
+- name: Copy etcd's certificates for its user on the first manager
+  become: true
+  when: k8s_managers_group_name in group_names
+  ansible.builtin.command: "{{ k8s_etcd_tls_sync_script }}"
+  register: k8s_etcd_tls_sync_first
+  changed_when: k8s_etcd_tls_sync_first.stdout | length > 0
   run_once: true
   delegate_to: "{{ k8s_man01_hostname }}"
 
@@ -92,7 +118,39 @@
     src: templates/kubeadm-join.conf.j2
     dest: /etc/kubernetes/kubeadm.conf
     force: false
-    mode: '0644'
+    owner: root
+    group: root
+    mode: '0600'
+
+# Same for a joining manager, whose etcd member starts inside kubeadm join:
+# fetch the shared CAs, make this node's certificates, copy etcd's, then join.
+# The join's own phases reuse the files they find.
+- name: Fetch the control plane's CAs before a manager joins
+  become: true
+  when:
+    - inventory_hostname != k8s_man01_hostname
+    - k8s_managers_group_name in group_names
+  ansible.builtin.command: kubeadm join phase control-plane-prepare download-certs --config /etc/kubernetes/kubeadm.conf
+  args:
+    creates: "{{ k8s_etcd_pki_dir }}/server.key"
+
+- name: Create the joining manager's certificates before etcd starts
+  become: true
+  when:
+    - inventory_hostname != k8s_man01_hostname
+    - k8s_managers_group_name in group_names
+  ansible.builtin.command: kubeadm join phase control-plane-prepare certs --config /etc/kubernetes/kubeadm.conf
+  args:
+    creates: "{{ k8s_etcd_pki_dir }}/server.key"
+
+- name: Copy etcd's certificates for its user on a joining manager
+  become: true
+  when:
+    - inventory_hostname != k8s_man01_hostname
+    - k8s_managers_group_name in group_names
+  ansible.builtin.command: "{{ k8s_etcd_tls_sync_script }}"
+  register: k8s_etcd_tls_sync_join
+  changed_when: k8s_etcd_tls_sync_join.stdout | length > 0
 
 - name: Add node
   become: true

@@ -30,9 +30,15 @@
   register: bench_output
   changed_when: false
 
-- name: Display kube-bench output
+# The full report is saved below: the run shows what needs attention. A failed
+# check does not fail the play.
+- name: Display the checks kube-bench failed
   ansible.builtin.debug:
-    msg: "{{ bench_output.stdout_lines }}"
+    msg: "{{ bench_output.stdout_lines | select('match', '^\\[FAIL\\] ') | list }}"
+
+- name: Display kube-bench's totals
+  ansible.builtin.debug:
+    msg: "{{ (bench_output.stdout_lines | select('match', '^[0-9]+ checks (PASS|FAIL|WARN|INFO)$') | list)[-4:] }}"
 
 - name: Save kube-bench output to file
   ansible.builtin.copy:

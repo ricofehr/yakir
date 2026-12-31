@@ -2,6 +2,6 @@
 
 bench_arch: "{{ global_linux_arch }}"
 bench_version: "{{ global_bench_version }}"
-becnh_cis_version: "{{ global_bench_cis_version }}"
+bench_cis_version: "{{ global_bench_cis_version }}"
 
 ...

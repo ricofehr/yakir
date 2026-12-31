@@ -18,6 +18,21 @@ k8s_kubernetes_python_version: "25.0.0"
 k8s_metric_server_version: "v0.6.1"
 k8s_pod_cidr: "10.244.0.0/16"
 
+# etcd runs as this system user on every manager, with its data directory and
+# its serving and peer certificates. kubeadm reads its static pod patches here.
+k8s_etcd_user: etcd
+k8s_etcd_data_dir: /var/lib/etcd
+k8s_patches_dir: /etc/kubernetes/patches
+k8s_etcd_pki_dir: /etc/kubernetes/pki/etcd
+# etcd serves with its own copies of these, owned by its user, in this
+# directory: kubeadm's stay root's. Its CA (pki/etcd/ca.crt) is world-readable.
+k8s_etcd_tls_dir: /etc/kubernetes/etcd-tls
+k8s_etcd_cert_files: ["server.crt", "server.key", "peer.crt", "peer.key"]
+k8s_etcd_tls_sync_script: /usr/local/libexec/yakir-etcd-tls-sync
+k8s_etcd_tls_sync_units: ["yakir-etcd-tls-sync.service", "yakir-etcd-tls-sync.path", "yakir-etcd-tls-sync.timer"]
+# An existing etcd account is reused only with one of these shells.
+k8s_etcd_no_login_shells: ["/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false"]
+
 # Without workers the control plane carries the workloads: no NoSchedule taint.
 k8s_controlplane_schedulable: false
 # The host's own services keep this much: the pods' cgroup is capped as a group
@@ -50,6 +65,11 @@ k8s_kubelet_limits:
 # would forward them to Traefik ahead of ufw, past the networks
 # --ingress-allow-cidrs allows. Empty keeps NodePorts on every node address.
 k8s_nodeport_addresses: ["127.0.0.0/8"]
+
+# The kubelet package's unit and kubeadm's drop-in, as dpkg records them.
+k8s_kubelet_unit_files:
+  - /lib/systemd/system/kubelet.service
+  - /lib/systemd/system/kubelet.service.d/10-kubeadm.conf
 
 k8s_metric_repo: https://github.com/kubernetes-sigs/metrics-server
 

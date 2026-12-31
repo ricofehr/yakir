@@ -1,0 +1,36 @@
+---
+
+# CIS 4.1.1: the kubelet's unit and kubeadm's drop-in, both shipped 0644 by the
+# packages. A dpkg-statoverride, unlike a chmod, is put back by dpkg on every
+# upgrade of the package. The paths are the ones dpkg records.
+- name: Read the dpkg overrides of the kubelet's unit files
+  become: true
+  ansible.builtin.command:
+    cmd: "dpkg-statoverride --list {{ item }}"
+  loop: "{{ k8s_kubelet_unit_files }}"
+  register: k8s_kubelet_unit_overrides
+  changed_when: false
+  failed_when: k8s_kubelet_unit_overrides.rc not in [0, 1]
+
+- name: Make the kubelet's unit files readable by root only, across upgrades
+  become: true
+  ansible.builtin.command:
+    cmd: "dpkg-statoverride --force-statoverride-add --update --add root root 0600 {{ item.item }}"
+  loop: "{{ k8s_kubelet_unit_overrides.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  # dpkg prints the mode with or without its leading zero.
+  when: item.stdout | trim is not match('root root 0?600 ' ~ (item.item | regex_escape) ~ '$')
+  changed_when: true
+
+# CIS 4.1.9. kubeadm rewrites it in place (upgrade), which keeps the mode, and
+# so does kubelet_limits.yml. The kubelet reads it as root: no restart.
+- name: Make the kubelet's configuration readable by root only
+  become: true
+  ansible.builtin.file:
+    path: /var/lib/kubelet/config.yaml
+    owner: root
+    group: root
+    mode: '0600'
+
+...

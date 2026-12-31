@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Copy etcd's certificates for the etcd user after kubeadm rewrites them
+
+[Service]
+Type=oneshot
+ExecStart={{ k8s_etcd_tls_sync_script }}
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths={{ k8s_etcd_tls_dir }}
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Reads the etcd-owned copies to compare them, then writes and owns new ones.
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_READ_SEARCH
+UMask=0077

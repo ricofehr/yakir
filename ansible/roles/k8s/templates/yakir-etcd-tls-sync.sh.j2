@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+#
+# Copies etcd's serving and peer certificates from kubeadm's PKI directory,
+# which stays root's (CIS 1.1.19), into the directory etcd reads them from,
+# owned by the etcd user (etcd runs as it, CIS 1.1.12). Run by yakir before
+# etcd first starts, and by yakir-etcd-tls-sync.path whenever kubeadm rewrites
+# them (a renewal): etcd reloads its certificates on every new connection.
+set -euo pipefail
+
+readonly SOURCE_DIR="{{ k8s_etcd_pki_dir }}"
+readonly TARGET_DIR="{{ k8s_etcd_tls_dir }}"
+readonly OWNER="{{ k8s_etcd_uid }}:{{ k8s_etcd_gid }}"
+readonly FILES=({{ k8s_etcd_cert_files | join(' ') }})
+
+is_current() {
+  local source="$1" target="$2"
+  [[ -f "${target}" ]] \
+    && cmp -s "${source}" "${target}" \
+    && [[ "$(stat -c '%u:%g:%a' "${target}")" == "${OWNER}:600" ]]
+}
+
+main() {
+  local name source target
+  trap 'rm -f "${TARGET_DIR}"/.*.tmp' EXIT
+  # Ansible, the path unit and the timer may start it at the same time.
+  exec 9>"${TARGET_DIR}/.lock"
+  flock 9
+  for name in "${FILES[@]}"; do
+    source="${SOURCE_DIR}/${name}"
+    target="${TARGET_DIR}/${name}"
+    [[ -f "${source}" ]] || continue
+    is_current "${source}" "${target}" && continue
+    # Through a temporary file and a rename: etcd never reads half a key.
+    install -o "${OWNER%%:*}" -g "${OWNER##*:}" -m 0600 "${source}" "${TARGET_DIR}/.${name}.tmp"
+    mv -f "${TARGET_DIR}/.${name}.tmp" "${target}"
+    echo "copied ${name}"
+  done
+}
+
+main "$@"

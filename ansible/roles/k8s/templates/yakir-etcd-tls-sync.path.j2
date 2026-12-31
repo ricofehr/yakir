@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Watch etcd's certificates in kubeadm's PKI directory
+
+[Path]
+{% for name in k8s_etcd_cert_files %}
+PathChanged={{ k8s_etcd_pki_dir }}/{{ name }}
+{% endfor %}
+
+[Install]
+WantedBy=paths.target

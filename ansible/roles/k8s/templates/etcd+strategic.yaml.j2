@@ -1,0 +1,20 @@
+# {{ ansible_managed }}
+# kubeadm merges it into etcd's static pod at init, join and upgrade (pass
+# --patches {{ k8s_patches_dir }} to kubeadm upgrade): etcd runs as the etcd
+# user and reads its own copies of its certificates.
+spec:
+  securityContext:
+    runAsUser: {{ k8s_etcd_uid }}
+    runAsGroup: {{ k8s_etcd_gid }}
+    runAsNonRoot: true
+  containers:
+    - name: etcd
+      volumeMounts:
+        - name: etcd-tls
+          mountPath: {{ k8s_etcd_tls_dir }}
+          readOnly: true
+  volumes:
+    - name: etcd-tls
+      hostPath:
+        path: {{ k8s_etcd_tls_dir }}
+        type: Directory

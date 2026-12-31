@@ -14,6 +14,9 @@ controlPlane:
     advertiseAddress: "{{ k8s_node_ip }}"
     bindPort: {{ k8s_controlplane_port }}
   certificateKey: "{{ k8s_cert_key }}"
+# etcd runs as its own non-root user: etcd_user.yml writes the patch.
+patches:
+  directory: {{ k8s_patches_dir }}
 {% endif %}
 ---
 apiVersion: kubelet.config.k8s.io/v1beta1
