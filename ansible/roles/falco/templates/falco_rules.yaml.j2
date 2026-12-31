@@ -1,0 +1,113 @@
+# Managed by yakir (falco role). Loaded after the stock falco_rules.yaml.
+
+# An interactive shell in a container is worth a page, not just a log line.
+- rule: Terminal shell in container
+  priority: WARNING
+  override:
+    priority: replace
+
+- list: yakir_private_cidrs
+  items: {{ falco_private_cidrs | to_json }}
+
+- list: yakir_no_egress_namespaces
+  items: {{ falco_no_egress_namespaces | to_json }}
+
+- list: yakir_trusted_namespaces
+  items: {{ falco_trusted_namespaces | to_json }}
+
+- list: yakir_node_addresses
+  items: {{ falco_node_addresses | to_json }}
+
+- list: yakir_write_exception_images
+  items: {{ falco_write_exception_images | to_json }}
+
+- list: yakir_binary_dirs
+  items: ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin"]
+
+# yakir's rules watch the cluster's pods only: a shared host's own containers
+# (its Docker services) carry no namespace and no image Falco can except.
+- macro: yakir_pod
+  condition: container.id != host and k8s.ns.name exists
+
+- macro: yakir_container_connect
+  condition: >
+    evt.type = connect and yakir_pod
+    and (fd.typechar = 4 or fd.typechar = 6)
+    and (evt.rawres >= 0 or evt.res = EINPROGRESS)
+
+- macro: yakir_public_destination
+  condition: not fd.snet in (yakir_private_cidrs)
+
+- macro: yakir_container_open_write
+  condition: >
+    evt.type in (open, openat, openat2, creat) and evt.is_open_write = true
+    and fd.typechar = 'f' and fd.num >= 0 and yakir_pod
+    and not container.image.repository in (yakir_write_exception_images)
+
+- rule: Yakir outbound connection
+  desc: A container opened a connection to a public address.
+  condition: >
+    yakir_container_connect and yakir_public_destination
+    and not k8s.ns.name in (yakir_no_egress_namespaces)
+  output: >
+    Outbound connection from a container (connection=%fd.name ns=%k8s.ns.name pod=%k8s.pod.name
+    container=%container.name image=%container.image.repository process=%proc.name cmdline=%proc.cmdline)
+  priority: NOTICE
+  enabled: {{ falco_outbound_log_enabled | bool | lower }}
+  tags: [yakir, network]
+
+- rule: Yakir outbound connection from a no-egress namespace
+  desc: A container in a namespace that should not reach the internet opened a connection to a public address.
+  condition: >
+    yakir_container_connect and yakir_public_destination
+    and k8s.ns.name in (yakir_no_egress_namespaces)
+  output: >
+    Outbound connection from a no-egress namespace (connection=%fd.name ns=%k8s.ns.name pod=%k8s.pod.name
+    container=%container.name image=%container.image.repository process=%proc.name cmdline=%proc.cmdline)
+  priority: WARNING
+  tags: [yakir, network]
+
+- rule: Yakir connection to a node address
+  desc: A container outside the trusted namespaces connected to a node's own address or to the link-local range.
+  condition: >
+    yakir_container_connect
+    and (fd.sip in (yakir_node_addresses) or fd.snet = "169.254.0.0/16")
+    and not k8s.ns.name in (yakir_trusted_namespaces)
+  output: >
+    Container connected to a node or link-local address (connection=%fd.name ns=%k8s.ns.name pod=%k8s.pod.name
+    container=%container.name image=%container.image.repository process=%proc.name cmdline=%proc.cmdline)
+  priority: WARNING
+  tags: [yakir, network]
+
+- rule: Yakir write below etc in a container
+  desc: A process in a container opened a file below /etc for writing.
+  condition: yakir_container_open_write and fd.name startswith /etc/
+  output: >
+    File below /etc opened for writing in a container (file=%fd.name ns=%k8s.ns.name pod=%k8s.pod.name
+    container=%container.name image=%container.image.repository process=%proc.name cmdline=%proc.cmdline user=%user.name)
+  priority: WARNING
+  tags: [yakir, filesystem]
+
+- rule: Yakir write below a binary directory in a container
+  desc: A process in a container opened a file in a binary directory for writing.
+  condition: yakir_container_open_write and fd.directory in (yakir_binary_dirs)
+  output: >
+    File in a binary directory opened for writing in a container (file=%fd.name ns=%k8s.ns.name pod=%k8s.pod.name
+    container=%container.name image=%container.image.repository process=%proc.name cmdline=%proc.cmdline user=%user.name)
+  priority: WARNING
+  tags: [yakir, filesystem]
+
+# A file moved or linked into place is never opened for writing there.
+- rule: Yakir file moved or linked below etc or a binary directory in a container
+  desc: A process in a container renamed or linked a file into /etc or a binary directory.
+  condition: >
+    evt.type in (rename, renameat, renameat2, link, linkat, symlink, symlinkat)
+    and evt.res = SUCCESS and yakir_pod
+    and not container.image.repository in (yakir_write_exception_images)
+    and (fs.path.target startswith /etc/ or fs.path.target pmatch (yakir_binary_dirs))
+  output: >
+    File moved or linked into a protected directory in a container (source=%fs.path.source target=%fs.path.target
+    ns=%k8s.ns.name pod=%k8s.pod.name container=%container.name image=%container.image.repository
+    process=%proc.name cmdline=%proc.cmdline user=%user.name)
+  priority: WARNING
+  tags: [yakir, filesystem]

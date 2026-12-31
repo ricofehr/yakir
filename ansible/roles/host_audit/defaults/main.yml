@@ -1,0 +1,32 @@
+---
+
+# auditd rotates its own log: max_log_file is in megabytes, num_logs counts the
+# current file too.
+host_audit_max_log_file: 100
+host_audit_num_logs: 10
+
+# A shared host must keep running whatever happens to its audit log: low or
+# full disk is reported or suspends logging, never halts the machine.
+host_audit_conf:
+  max_log_file: "{{ host_audit_max_log_file }}"
+  num_logs: "{{ host_audit_num_logs }}"
+  max_log_file_action: ROTATE
+  space_left_action: SYSLOG
+  admin_space_left_action: SUSPEND
+  disk_full_action: SUSPEND
+  disk_error_action: SYSLOG
+
+# Privilege tools whose every run from a login session is recorded. A tool the
+# host does not have is left out of the rules: auditctl refuses a path rule on a
+# missing file.
+host_audit_privileged_tools:
+  - /usr/bin/sudo
+  - /usr/bin/su
+  - /usr/bin/passwd
+  - /usr/bin/chsh
+  - /usr/bin/newgrp
+  - /usr/bin/mount
+  - /usr/bin/umount
+  - /usr/bin/crontab
+
+...

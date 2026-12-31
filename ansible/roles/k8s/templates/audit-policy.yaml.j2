@@ -1,0 +1,54 @@
+# Managed by yakir. kube-apiserver reads it at start only: a change restarts it.
+# The first matching rule wins.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages:
+  - RequestReceived
+rules:
+  # Probes and scrapes, every few seconds.
+  - level: None
+    nonResourceURLs:
+      - /healthz*
+      - /livez*
+      - /readyz*
+      - /version
+      - /metrics
+      - /openapi*
+  # The control plane and the nodes reading what they run: the bulk of the
+  # traffic, and nothing a person did.
+  - level: None
+    users:
+      - system:kube-scheduler
+      - system:kube-controller-manager
+      - system:apiserver
+      - system:kube-proxy
+    verbs: ["get", "list", "watch"]
+  - level: None
+    userGroups: ["system:nodes"]
+    verbs: ["get", "list", "watch"]
+  - level: None
+    resources:
+      - group: coordination.k8s.io
+        resources: ["leases"]
+  - level: None
+    resources:
+      - group: ""
+        resources: ["events"]
+      - group: events.k8s.io
+        resources: ["events"]
+  # Metadata only, whoever asks: a body would put secret values and tokens in
+  # the log, in Loki and in Falco.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["secrets", "configmaps", "serviceaccounts/token"]
+      - group: authentication.k8s.io
+        resources: ["tokenreviews"]
+  # Who granted what, in full.
+  - level: RequestResponse
+    resources:
+      - group: rbac.authorization.k8s.io
+    verbs: ["create", "update", "patch", "delete"]
+  # Everything else, exec, attach and port-forward included: the command is in
+  # the request URI.
+  - level: Metadata

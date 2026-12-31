@@ -1,0 +1,132 @@
+---
+
+# Before anything is applied to the cluster: an archive that is not the pinned
+# one stops the run here.
+- name: Create the directory holding the pinned Falco chart
+  ansible.builtin.file:
+    path: "{{ falco_chart_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Fetch the Falco chart, pinned by checksum
+  ansible.builtin.get_url:
+    url: "{{ falco_chart_url }}"
+    dest: "{{ falco_chart_dir }}/{{ falco_chart }}-{{ falco_version }}.tgz"
+    checksum: "sha256:{{ falco_chart_sha256 }}"
+    mode: "0640"
+
+# The k8saudit source runs on every manager and loads its plugins from the
+# host, read-only: they are fetched here, never by the pod.
+- name: Create the Falco plugin directories on every manager
+  ansible.builtin.file:
+    path: "{{ item.1 }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  delegate_to: "{{ item.0 }}"
+  loop: "{{ groups[falco_managers_group_name] | product([falco_plugin_dir, falco_plugin_dir ~ '/archives']) | list }}"
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1 }}"
+
+- name: Fetch the Falco plugins to every manager, pinned by checksum
+  ansible.builtin.get_url:
+    url: "{{ falco_plugin_url }}/{{ item.1.name }}-{{ item.1.version }}-linux-{{ falco_plugin_arch }}.tar.gz"
+    dest: "{{ falco_plugin_dir }}/archives/{{ item.1.name }}-{{ item.1.version }}-linux-{{ falco_plugin_arch }}.tar.gz"
+    checksum: "sha256:{{ item.1.sha256[falco_plugin_arch] }}"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  delegate_to: "{{ item.0 }}"
+  loop: "{{ groups[falco_managers_group_name] | product(falco_plugins) | list }}"
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1.name }} {{ item.1.version }}"
+
+- name: Unpack the Falco plugins on every manager
+  ansible.builtin.unarchive:
+    src: "{{ falco_plugin_dir }}/archives/{{ item.1.name }}-{{ item.1.version }}-linux-{{ falco_plugin_arch }}.tar.gz"
+    dest: "{{ falco_plugin_dir }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  delegate_to: "{{ item.0 }}"
+  loop: "{{ groups[falco_managers_group_name] | product(falco_plugins) | list }}"
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1.name }} {{ item.1.version }}"
+
+# Created here rather than by Helm, which would leave it without a Pod Security
+# level: the syscall pods mount the host's /proc, /etc and /sys.
+- name: Create Falco's namespace at Pod Security privileged
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ falco_namespace }}"
+        labels:
+          kubernetes.io/metadata.name: "{{ falco_namespace }}"
+          name: "{{ falco_namespace }}"
+          pod-security.kubernetes.io/enforce: privileged
+
+# Syscall rules on every node, Falcosidekick forwarding Warning and above to
+# Alertmanager. Its JSON on stdout reaches Loki through Fluent Bit.
+- name: Deploy Falco on every node
+  kubernetes.core.helm:
+    name: "{{ falco_release }}"
+    chart_ref: "{{ falco_chart_dir }}/{{ falco_chart }}-{{ falco_version }}.tgz"
+    release_namespace: "{{ falco_namespace }}"
+    wait: true
+    timeout: "{{ falco_install_timeout }}"
+    values: "{{ lookup('ansible.builtin.template', 'falco-values.yaml.j2') | from_yaml }}"
+
+- name: Render the k8saudit source's configuration
+  ansible.builtin.set_fact:
+    falco_k8saudit_config:
+      falco.yaml: "{{ lookup('ansible.builtin.template', 'k8saudit-falco.yaml.j2') }}"
+      k8saudit_rules.yaml: "{{ lookup('ansible.builtin.template', 'k8saudit_rules.yaml.j2') }}"
+
+- name: Write the k8saudit source's configuration
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ falco_k8saudit_name }}"
+        namespace: "{{ falco_namespace }}"
+      data: "{{ falco_k8saudit_config }}"
+
+# Each manager's kube-apiserver posts its audit events to this pod on the
+# manager's loopback.
+- name: Deploy Falco's k8saudit source on every manager
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('ansible.builtin.template', 'k8saudit-daemonset.yaml.j2') | from_yaml }}"
+
+# Helm only waits when it installs or upgrades: on a replay these are the
+# checks that Falco still runs. Terminal pods are excluded, an Evicted one never
+# goes Ready.
+- name: Wait for the k8saudit source to roll out
+  ansible.builtin.command: >-
+    kubectl rollout status daemonset/{{ falco_k8saudit_name }}
+    --namespace={{ falco_namespace }} --timeout=600s
+  changed_when: false
+
+- name: Wait for every Falco pod to be ready
+  ansible.builtin.command: >-
+    kubectl wait pod --namespace={{ falco_namespace }}
+    --selector={{ item }}
+    --field-selector=status.phase!=Failed,status.phase!=Succeeded
+    --for=condition=Ready --timeout=600s
+  changed_when: false
+  loop:
+    - "app.kubernetes.io/name=falco,app.kubernetes.io/instance={{ falco_release }}"
+    - "app.kubernetes.io/name=falcosidekick,app.kubernetes.io/instance={{ falco_release }}"
+    - "app.kubernetes.io/name={{ falco_k8saudit_name }}"
+
+...

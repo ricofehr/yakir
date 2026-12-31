@@ -1,0 +1,68 @@
+# Managed by yakir (falco role). The API audit policy records exec, attach and
+# port-forward at Metadata: the subresource and the command are in the URI.
+# The source address comes from the json plugin: k8saudit 0.18.0's ka.sourceips
+# reads a path real events never have.
+- required_plugin_versions:
+{% for plugin in falco_plugins %}
+    - name: {{ plugin.name }}
+      version: {{ plugin.version }}
+{% endfor %}
+
+- list: yakir_exec_exception_users
+  items: {{ falco_exec_exception_users | to_json }}
+
+# A streaming request is recorded at ResponseStarted, when the session opens,
+# and again at ResponseComplete, when it ends: alert on the first only.
+- rule: Yakir exec or attach into a pod
+  desc: A user ran kubectl exec or attach against a pod.
+  condition: >
+    ka.target.subresource in (exec, attach) and ka.stage = ResponseStarted
+    and not ka.user.name in (yakir_exec_exception_users)
+  output: >
+    Pod %ka.target.subresource by %ka.user.name (ns=%ka.target.namespace pod=%ka.target.name
+    command=%ka.uri.param[command] uri=%ka.uri source=%json.value[/sourceIPs/0] agent=%ka.useragent)
+  priority: WARNING
+  source: k8s_audit
+  tags: [yakir, k8s]
+
+- rule: Yakir port-forward to a pod
+  desc: A user opened a port-forward to a pod.
+  condition: >
+    ka.target.subresource = portforward and ka.stage = ResponseStarted
+    and not ka.user.name in (yakir_exec_exception_users)
+  output: >
+    Pod port-forward by %ka.user.name (ns=%ka.target.namespace pod=%ka.target.name
+    uri=%ka.uri source=%json.value[/sourceIPs/0] agent=%ka.useragent)
+  priority: NOTICE
+  source: k8s_audit
+  tags: [yakir, k8s]
+
+# The same through the kubelet API the API server proxies: exec and attach
+# stream (ResponseStarted), run answers at once (ResponseComplete).
+- rule: Yakir exec through the node proxy
+  desc: A user ran a command in a pod through nodes/proxy, past the pod exec API.
+  condition: >
+    ka.target.resource = nodes and ka.target.subresource = proxy
+    and ((ka.stage = ResponseStarted and (ka.uri contains "/proxy/exec/" or ka.uri contains "/proxy/attach/"))
+         or (ka.stage = ResponseComplete and ka.uri contains "/proxy/run/"))
+    and not ka.user.name in (yakir_exec_exception_users)
+  output: >
+    Node proxy exec by %ka.user.name (node=%ka.target.name uri=%ka.uri
+    source=%json.value[/sourceIPs/0] agent=%ka.useragent)
+  priority: WARNING
+  source: k8s_audit
+  tags: [yakir, k8s]
+
+# A refused attempt never reaches ResponseStarted.
+- rule: Yakir refused exec, attach or port-forward
+  desc: The API server refused a user's exec, attach or port-forward.
+  condition: >
+    ka.target.subresource in (exec, attach, portforward) and ka.stage = ResponseComplete
+    and ka.response.code >= 400
+    and not ka.user.name in (yakir_exec_exception_users)
+  output: >
+    Pod %ka.target.subresource refused for %ka.user.name (code=%ka.response.code ns=%ka.target.namespace
+    pod=%ka.target.name uri=%ka.uri source=%json.value[/sourceIPs/0] agent=%ka.useragent)
+  priority: NOTICE
+  source: k8s_audit
+  tags: [yakir, k8s]

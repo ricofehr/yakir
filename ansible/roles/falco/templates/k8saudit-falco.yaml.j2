@@ -1,0 +1,35 @@
+# Managed by yakir (falco role): the k8saudit source alone, no syscall driver.
+# Not the image's /etc/falco/config.d, which would load the container plugin.
+config_files: []
+rules_files:
+  - {{ falco_k8saudit_config_dir }}/k8saudit_rules.yaml
+plugins:
+  - name: k8saudit
+    library_path: {{ falco_plugin_dir }}/libk8saudit.so
+    init_config: ""
+    # The manager's loopback only: kube-apiserver posts here, nothing else can.
+    open_params: "http://127.0.0.1:{{ falco_k8saudit_port }}/k8s-audit"
+  - name: json
+    library_path: {{ falco_plugin_dir }}/libjson.so
+    init_config: ""
+load_plugins: [k8saudit, json]
+# No syscall source here: no driver to load, no host process table to read.
+engine:
+  kind: nodriver
+plugins_hostinfo: false
+priority: notice
+json_output: true
+json_include_output_property: true
+json_include_tags_property: true
+stdout_output:
+  enabled: true
+syslog_output:
+  enabled: false
+http_output:
+  enabled: true
+  url: "{{ falco_sidekick_url }}"
+webserver:
+  enabled: true
+  listen_address: 127.0.0.1
+  listen_port: {{ falco_k8saudit_health_port }}
+  k8s_healthz_endpoint: /healthz

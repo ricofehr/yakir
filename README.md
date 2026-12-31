@@ -32,15 +32,17 @@ yakir/
         +---csr_approver        Deploy kubelet-csr-approver, which approves the kubelets' serving certificates for the inventory's nodes, and check the API server reaches every kubelet over verified TLS
         +---crio                Manage container engine installation and the default AppArmor profile of containers
         +---csi                 Deploy local-path, the default StorageClass
+        +---falco               Deploy Falco on every node and its k8saudit source on the control plane, alerting through Alertmanager
         +---gitops              Deploy Argo CD and the CloudNativePG operator, and register the ai-factory root application (skipped unless --gitops-repo is set)
         +---haproxy             Install and configure haproxy on the control plane : expose 80/443 on the ingress address, pass 443 through to the ingress controller, and on 80 forward only ACME challenges and redirect the rest to https
         +---helm                Install helm command and add global helm repositories
+        +---host_audit          Install auditd with yakir's rules on every host, with log rotation
         +---host_prerequisites  Before anything touches apt or sysctl: load br_netfilter (now and at boot), and rebuild the cri-o, Kubernetes and Helm keyrings from upstream, so neither blocks a replay
         +---ingress             Deploy the traefik ingress controller on Kubernetes
         +---internal_repos      Configure internal repositories for pypi and apt mirroring requirements
         +---k8s                 Install and configure a Kubernetes deployment with Kubeadm
         +---linux_hardening     Apply hardening rules for linux kernel, pam logins, and ssh, all safe for a shared host
-        +---logcollect          Deploy loki and fluentbit helm charts, and configure fluentbit to ship kubernetes logs to loki (browsed from the grafana deployed by the monitoring role)
+        +---logcollect          Deploy loki and fluentbit helm charts, and configure fluentbit to ship kubernetes logs and the audit logs to loki (browsed from the grafana deployed by the monitoring role)
         +---monitoring          Deploy prometheus and grafana helm charts, and import grafana dashboard for kubernetes metrics
         +---opa                 Install Gatekeeper and define some open policy rules
         +---postinstall         Some validations and post-config topics after Kubernetes deployment
@@ -86,6 +88,8 @@ requirements.txt            Python requirements for ansible installation
 | CDI | v1.67.0 | Imports disk images into persistent volumes (deployed only with --cloud-in-k8s) |
 | KubeVirt | v1.10.0 | Runs virtual machines on the workers (deployed only with --cloud-in-k8s) |
 | AMD GPU DRA driver | v1.1.0 | Publishes the node's AMD GPUs as DRA devices of the gpu.amd.com DeviceClass (deployed only with --gpu) |
+| Falco | v0.45.2 | Runtime security: shells, outbound connections and writes in containers, kubectl exec and attach, alerting through Alertmanager |
+| auditd | distribution | Host audit trail: changes to identity, sudo, sshd, Kubernetes and cron files, and root commands run by people |
 
 ## Where pods get their addresses
 
@@ -672,6 +676,179 @@ sender - so a namespace filter added later can be trusted. Restrict who reaches
 `otel-collector` with a NetworkPolicy before running untrusted workloads.
 
 Tracing is always deployed, together with monitoring and log collection.
+
+## Audit and runtime security
+
+Three sources record what happens on a cluster, all always deployed and all shipped
+to Loki.
+
+### Host audit (auditd)
+
+The `host_audit` role installs auditd on every host and adds yakir's rules as one
+file of its own, `/etc/audit/rules.d/50-yakir.rules`. The host's other rules files
+are left alone, and the rules are never made immutable (`-e 2`): the owner can still
+change them without a reboot.
+
+| Key | What is recorded |
+|-----|------------------|
+| `identity` | writes to `passwd`, `group`, `shadow`, `gshadow`, `opasswd` |
+| `sudoers` | `/etc/sudoers` and `/etc/sudoers.d` |
+| `sshd` | `sshd_config` and `sshd_config.d` |
+| `kube-config` | everything below `/etc/kubernetes` (configuration, PKI, static manifests) |
+| `kubelet` | the kubelet's `config.yaml`, its PKI and `/etc/default/kubelet` |
+| `cron` | `/etc/crontab`, the `cron.*` directories, `/var/spool/cron` |
+| `systemd` | `/etc/systemd/system` and `/usr/lib/systemd/system` |
+| `audit-config` | `/etc/audit` itself |
+| `privileged-exec` | every program run as root by a human login session (login uid 1000 or above) |
+| `privileged-tool` | every run of `sudo`, `su`, `passwd`, `chsh`, `newgrp`, `mount`, `umount`, `crontab` by such a session |
+
+Processes with no login uid (containers, system services, the kubelet mounting
+volumes) are not recorded by the two command rules. A deploy itself runs as the
+operator's login, so each run leaves its root commands in the log.
+
+```sh
+sudo ausearch -k sudoers -i          # who changed sudoers, and with what
+sudo ausearch -k privileged-exec -i --start today
+sudo aureport -x --summary           # programs run, by count
+```
+
+auditd rotates its own log: `/var/log/audit/audit.log`, 100 MB per file, 10 files
+(`host_audit_max_log_file`, `host_audit_num_logs`). A low or full disk is reported to
+syslog or suspends logging; it never halts the host. Only one daemon can own the
+kernel's audit socket: if another audit consumer already holds it, the run stops and
+names it.
+
+Live hosts take it with `./deploy-to-baremetal <your usual flags> --ansible-tags auditd`. To revert on a host:
+`sudo rm /etc/audit/rules.d/50-yakir.rules && sudo augenrules --load`, then
+`sudo apt purge auditd` if nothing else needs it.
+
+### API server audit
+
+Every kube-apiserver writes an audit log to `/var/log/kubernetes/audit/audit.log` on
+its manager (JSON, 30 days, 10 backups of 100 MB: kube-bench's CIS audit-log checks).
+The policy, `/etc/kubernetes/audit/policy.yaml`, records:
+
+| Level | Requests |
+|-------|----------|
+| None | health, readiness, version, metrics and OpenAPI endpoints; reads (`get`, `list`, `watch`) by the scheduler, the controller manager, the API server, kube-proxy and the nodes; leases; events |
+| Metadata | Secrets, ConfigMaps, service-account tokens and TokenReviews: who, what, when, never the body |
+| RequestResponse | creates, updates, patches and deletes of RBAC objects, in full |
+| Metadata | everything else, exec, attach and port-forward included (the command is in the request URI) |
+
+Secrets stay at Metadata on purpose: a body would put their values in the log, in
+Loki and in Falco.
+
+Each kube-apiserver also sends its events to Falco's k8saudit source on its own
+manager's loopback (`/etc/kubernetes/audit/webhook.yaml`), in batch mode: when Falco
+is away, events are dropped from that feed and requests never wait. The log file
+still receives everything.
+
+A new cluster has these settings in `kubeadm.conf` from the start. A running one takes
+them with `./deploy-to-baremetal <your usual flags> --ansible-tags apiserver-audit`, one
+manager at a time:
+
+- kubeadm's stored ClusterConfiguration (`kubeadm-config` in `kube-system`) gets the
+  flags and mounts, so a later `kubeadm upgrade` keeps them;
+- the manager's manifest is backed up to `/etc/kubernetes/kube-apiserver.yaml.bak-yakir`
+  and rendered again by `kubeadm init phase control-plane apiserver`;
+- its kube-apiserver restarts once, and the run waits for `/readyz` before the next
+  manager. On a single-node cluster the API is away for 30 to 60 seconds.
+
+A later change to the policy or the webhook file restarts each kube-apiserver once, the
+same way: it is stopped with 30 seconds to drain, and the previous policy is kept beside
+the new one as `policy.yaml.<n>.<date>~`. Once a kube-apiserver is ready, the checksum of
+the files it loaded goes to `/etc/kubernetes/audit/loaded.sha256`; a replay restarts it
+only when the files differ from that, so a run that failed half-way still restarts it
+next time, and a replay with nothing to change restarts nothing. If it does not come back,
+the run stops and says which backup to restore.
+
+```sh
+sudo tail -n1 /var/log/kubernetes/audit/audit.log | jq '{user: .user.username, verb, uri: .requestURI}'
+```
+
+To revert on a manager upgraded by this version: copy
+`/etc/kubernetes/kube-apiserver.yaml.bak-yakir` over
+`/etc/kubernetes/manifests/kube-apiserver.yaml` (on a cluster built with it, there is no
+such backup: remove the `--audit-*` flags and the two audit mounts from that manifest),
+remove the `audit-*` entries from
+`apiServer.extraArgs` and `extraVolumes` in `kubeadm-config`, then delete
+`/etc/kubernetes/audit`. A replay with this version puts them back.
+
+### Runtime security (Falco)
+
+Falco 0.45 watches what containers and API clients do, from two workloads in
+`kube-falco` (Pod Security `privileged`):
+
+- the **`falco`** Helm release, a DaemonSet on every node: the `modern_ebpf` driver with
+  capabilities (`BPF`, `PERFMON`, `SYS_RESOURCE`, `SYS_PTRACE`) instead of a privileged
+  container, the image's stock rules plus yakir's, and Falcosidekick;
+- the **`falco-k8saudit`** DaemonSet on each control-plane node: no driver, host
+  networking, the `k8saudit` and `json` plugins listening on `127.0.0.1:9765` for that
+  manager's kube-apiserver, as an unprivileged user with a read-only root.
+
+| Rule | Priority | Fires when |
+|------|----------|------------|
+| Terminal shell in container | Warning | a shell starts on a terminal in a container (stock rule, raised from Notice) |
+| Yakir outbound connection | Notice | a container connects to an address outside `falco_private_cidrs` (off with `falco_outbound_log_enabled: false`) |
+| Yakir outbound connection from a no-egress namespace | Warning | the same, from a namespace in `falco_no_egress_namespaces` |
+| Yakir connection to a node address | Warning | a container connects to a node's address or the ingress address (`falco_node_addresses`, from the inventory) or to `169.254.0.0/16`, outside `falco_trusted_namespaces` |
+| Yakir write below etc in a container | Warning | a container opens a file below `/etc` for writing |
+| Yakir write below a binary directory in a container | Warning | the same below `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/usr/local/bin`, `/usr/local/sbin` |
+| Yakir file moved or linked below etc or a binary directory in a container | Warning | a container renames or links a file into one of those directories |
+| Yakir exec or attach into a pod | Warning | `kubectl exec` or `attach`, naming the user, the pod and the command |
+| Yakir port-forward to a pod | Notice | `kubectl port-forward` |
+| Yakir exec through the node proxy | Warning | exec, attach or run through `nodes/proxy`, straight to the kubelet |
+| Yakir refused exec, attach or port-forward | Notice | the API server refused one of them (403 and the like) |
+
+yakir's rules watch the cluster's pods only: a container the host runs by itself (a
+Docker service of a shared host) has no namespace, so it raises none of them. The other
+stock rules run at their own priorities, Notice and above, for every container. Images in
+`falco_write_exception_images` raise no write alert, and users in
+`falco_exec_exception_users` no exec, attach, node-proxy or port-forward event. All of these are
+defaults of the `falco` role, to override in `group_vars/leader/falco`.
+
+Every event goes to Falco's stdout as JSON, and Fluent Bit ships it to Loki. Warning and
+above also go through Falcosidekick to Alertmanager (`severity="warning"` for Warning and
+Error, `"critical"` above, expiring after `falco_sidekick_expire_after` seconds), whose
+existing routes deliver them to NextSRE and ntfy. Notice events never page anyone.
+
+```logql
+{job="fluentbit", namespace_name="kube-falco", container_name="falco"} | json | line_format "{{.message}}" | json | priority="Warning"
+{job="fluentbit", namespace_name="kube-falco", container_name="falco"} |= "Yakir outbound connection"
+```
+
+Nothing is fetched at runtime: falcoctl is off, the chart archive (`falco_chart_sha256`)
+and the plugin tarballs (`falco_plugins`) are checked against pinned sha256s, and the
+Falco and Falcosidekick images are pinned by digest, all in `roles/falco/vars/main.yml`.
+To bump, change `global_falco_version` and all the pins in that file together; the
+plugins' versions must be ones that Falco release accepts. The chart's Falcosidekick
+connection test (`helm test`) uses an unpinned image: it is never run by the deploy.
+
+A live cluster takes it with `./deploy-to-baremetal <your usual flags> --ansible-tags
+apiserver-audit,falco`. To revert: `helm -n kube-falco uninstall falco`,
+`kubectl delete namespace kube-falco` (the k8saudit DaemonSet goes with it), then on each
+manager `sudo rm -rf /usr/share/yakir/falco-plugins`.
+
+### Shipping to Loki
+
+Fluent Bit also runs on the control-plane nodes and tails the two audit logs:
+
+| `job` label | File | Content |
+|-------------|------|---------|
+| `kube-audit` | `/var/log/kubernetes/audit/audit.log` | one API audit event per line, as JSON |
+| `auditd` | `/var/log/audit/audit.log` | the raw auditd records, except `EXECVE`, `PROCTITLE`, `USER_CMD`, `TTY` and `USER_TTY`: a command's arguments (a secret passed as a flag) stay in the host's log |
+
+Both carry a `node` label; users, verbs and keys are fields to filter on, not labels.
+
+```logql
+{job="kube-audit"} | json | objectRef_resource="secrets" | verb=~"create|update|patch|delete"
+{job="kube-audit"} | json | objectRef_subresource="exec" | line_format "{{.user_username}} {{.requestURI}}"
+{job="auditd", node="<node>"} |= `key="sudoers"`
+{job="auditd"} |= `key="privileged-exec"` |~ `auid=1[0-9]{3}`
+```
+
+The `logcollect` tag must run after `auditd` and `apiserver-audit`, as a full run does:
+on a live cluster, add `logcollect` to the same `--ansible-tags` list, after them.
 
 ## GitOps and the AI factory
 

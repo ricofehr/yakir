@@ -5,4 +5,42 @@ k8s_bridge_sysctls:
   - net.bridge.bridge-nf-call-ip6tables
   - net.bridge.bridge-nf-call-iptables
 
+# The kube-apiserver flags and mounts of the audit log, shared by the kubeadm
+# template (new clusters) and apiserver_audit.yml (running ones). Written as
+# kubeadm stores them, so the comparison with its stored configuration holds:
+# readOnly is left out when false.
+k8s_audit_policy_file: "{{ k8s_audit_dir }}/policy.yaml"
+k8s_audit_webhook_file: "{{ k8s_audit_dir }}/webhook.yaml"
+k8s_audit_extra_args:
+  audit-policy-file: "{{ k8s_audit_policy_file }}"
+  audit-log-path: "{{ k8s_audit_log_dir }}/audit.log"
+  audit-log-format: json
+  audit-log-maxage: "{{ k8s_audit_log_maxage | string }}"
+  audit-log-maxbackup: "{{ k8s_audit_log_maxbackup | string }}"
+  audit-log-maxsize: "{{ k8s_audit_log_maxsize | string }}"
+  # Batch mode buffers events and drops them when Falco is away: a request
+  # never waits on the webhook.
+  audit-webhook-config-file: "{{ k8s_audit_webhook_file }}"
+  audit-webhook-mode: batch
+k8s_audit_extra_volumes:
+  - name: audit-config
+    hostPath: "{{ k8s_audit_dir }}"
+    mountPath: "{{ k8s_audit_dir }}"
+    readOnly: true
+    pathType: DirectoryOrCreate
+  - name: audit-log
+    hostPath: "{{ k8s_audit_log_dir }}"
+    mountPath: "{{ k8s_audit_log_dir }}"
+    pathType: DirectoryOrCreate
+k8s_apiserver_manifest: /etc/kubernetes/manifests/kube-apiserver.yaml
+# Outside the manifests directory, or kubelet would run the backup as a second
+# static pod.
+k8s_apiserver_manifest_backup: /etc/kubernetes/kube-apiserver.yaml.bak-yakir
+k8s_apiserver_phase_config: /etc/kubernetes/yakir-apiserver.conf
+# The checksum of the policy and webhook files the running kube-apiserver
+# loaded, written once it is ready: a mismatch means it must restart, even when
+# the run that wrote the files failed before restarting it.
+k8s_audit_loaded_stamp: "{{ k8s_audit_dir }}/loaded.sha256"
+k8s_crictl: crictl --runtime-endpoint unix:///var/run/crio/crio.sock
+
 ...

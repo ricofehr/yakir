@@ -21,6 +21,8 @@ k8s_version: "v{{ global_kubernetes_version }}"
 k8s_kubernetes_python_version: "{{ global_kubernetes_python_version }}"
 k8s_metric_server_version: "{{ global_metric_server_version }}"
 k8s_pod_cidr: "{{ global_k8s_pod_cidr }}"
+k8s_audit_log_dir: "{{ global_api_audit_log_dir }}"
+k8s_audit_webhook_port: "{{ global_api_audit_webhook_port }}"
 # A controlplane+worker node runs workloads whatever the number of workers:
 # tainting it when a worker joins would evict everything pinned to it.
 k8s_controlplane_schedulable: "{{ hostvars[global_man01_hostname]['yakir_role'] == 'controlplane+worker' }}"

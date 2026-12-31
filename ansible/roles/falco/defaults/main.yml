@@ -1,0 +1,51 @@
+---
+
+falco_version: "9.2.2"
+falco_namespace: "kube-falco"
+falco_install_timeout: "10m0s"
+# Where the leader keeps the chart archive between runs.
+falco_chart_dir: "{{ ansible_facts['env']['HOME'] }}/.falco"
+falco_alertmanager_url: "http://prometheus-alertmanager.kube-monitoring.svc.cluster.local:9093"
+# The group of the control-plane hosts, where the k8saudit source runs.
+falco_managers_group_name: "managers"
+# The port kube-apiserver's audit webhook posts to, on each manager's loopback
+# (k8s_audit_webhook_port: both come from global_api_audit_webhook_port).
+falco_k8saudit_port: 9765
+falco_k8saudit_health_port: 8765
+
+# Outbound connections from containers to public addresses are logged at
+# Notice; turn this off if they flood Loki.
+falco_outbound_log_enabled: true
+# Namespaces whose pods should never reach the internet: any public connection
+# from them is a Warning.
+falco_no_egress_namespaces: []
+# Not public: private, CGNAT, loopback and link-local ranges.
+falco_private_cidrs:
+  - "10.0.0.0/8"
+  - "172.16.0.0/12"
+  - "192.168.0.0/16"
+  - "100.64.0.0/10"
+  - "127.0.0.0/8"
+  - "169.254.0.0/16"
+# A pod connecting to a node's own address or to link-local (cloud metadata)
+# is a Warning, except from these namespaces, whose agents talk to the nodes.
+falco_node_addresses: []
+falco_trusted_namespaces:
+  - kube-system
+  - kube-cilium
+  - kube-monitoring
+  - kube-logcollect
+  - kube-tracing
+  - kube-falco
+  - kube-amd-gpu
+  - kubevirt
+  - cdi
+# Images allowed to write below /etc or the binary directories (entrypoints
+# that render their configuration at start), as container.image.repository.
+falco_write_exception_images: []
+# API users whose exec, attach and port-forward raise nothing (automation).
+falco_exec_exception_users: []
+# How long an alert stays firing in Alertmanager, in seconds.
+falco_sidekick_expire_after: 600
+
+...

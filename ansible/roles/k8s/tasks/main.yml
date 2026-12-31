@@ -25,6 +25,12 @@
   ansible.builtin.import_tasks: etcd_user.yml
   tags: ["etcd-user"]
 
+# Before kubeadm: a new manager's kube-apiserver starts with the audit flags.
+- name: Write the kube-apiserver audit files on a manager
+  when: k8s_managers_group_name in group_names
+  ansible.builtin.import_tasks: audit_files.yml
+  tags: ["apiserver-audit"]
+
 - name: Kubernetes install via kubeadm
   ansible.builtin.import_tasks: kubeadm.yml
 
@@ -35,6 +41,12 @@
 - name: Write kubeconfig on manager node
   when: k8s_managers_group_name in group_names
   ansible.builtin.import_tasks: kubeconfig.yml
+
+# After kubeconfig.yml, which makes this cluster the current context.
+- name: Turn on the kube-apiserver audit log on a running manager
+  when: k8s_managers_group_name in group_names
+  ansible.builtin.import_tasks: apiserver_audit.yml
+  tags: ["apiserver-audit"]
 
 - name: Set the kubelet's pod limits on a running node
   ansible.builtin.import_tasks: kubelet_limits.yml
