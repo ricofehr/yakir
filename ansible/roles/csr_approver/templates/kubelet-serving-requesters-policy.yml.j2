@@ -1,0 +1,32 @@
+# The approver checks a kubelet serving CSR's names and addresses, not who files
+# it: any node identity would do, and a bootstrap token can mint one for any
+# name. This policy lets only the inventory's nodes file such a CSR, so a
+# certificate signed for an inventory address always went to one of them.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ csr_approver_requesters_policy }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["certificates.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["certificatesigningrequests"]
+  matchConditions:
+    - name: kubelet-serving-only
+      expression: object.spec.signerName == "kubernetes.io/kubelet-serving"
+  validations:
+    - expression: >-
+        request.userInfo.username in {{ csr_approver_nodes | map(attribute='name') | map('regex_replace', '^', 'system:node:') | list | to_json }}
+      message: "Only the cluster's inventory nodes may request a kubelet serving certificate."
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ csr_approver_requesters_policy }}
+spec:
+  policyName: {{ csr_approver_requesters_policy }}
+  validationActions: ["Deny"]

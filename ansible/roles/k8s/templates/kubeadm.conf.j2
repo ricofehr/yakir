@@ -9,6 +9,9 @@ nodeRegistration:
 {% if k8s_controlplane_schedulable | bool %}
   taints: []
 {% endif %}
+# etcd runs as its own non-root user: etcd_user.yml writes the patch.
+patches:
+  directory: {{ k8s_patches_dir }}
 ---
 apiVersion: kubeadm.k8s.io/v1beta3
 kind: ClusterConfiguration
@@ -18,6 +21,11 @@ networking:
   serviceSubnet: 10.96.0.0/12
 controlPlaneEndpoint: "{{ k8s_controlplane_endpoint }}:{{ k8s_controlplane_port }}"
 apiServer:
+  extraArgs:
+    profiling: "false"
+    # Kubelets serve with certificates the cluster CA signs (serverTLSBootstrap
+    # below, approved by the csr_approver role): the API server checks them.
+    kubelet-certificate-authority: /etc/kubernetes/pki/ca.crt
   certSANs:
     - "{{ k8s_controlplane_endpoint }}"
     - "{{ k8s_controlplane_endpoint_ip }}"
@@ -25,8 +33,19 @@ apiServer:
     - "{{ manager.ip }}"
     - "{{ manager.name }}"
 {% endfor %}
+controllerManager:
+  extraArgs:
+    profiling: "false"
+scheduler:
+  extraArgs:
+    profiling: "false"
 etcd:
   local:
+    # Copies owned by the etcd user (etcd_user.yml): pki/ stays root's.
+    extraArgs:
+{% for flag, name in [('cert-file', 'server.crt'), ('key-file', 'server.key'), ('peer-cert-file', 'peer.crt'), ('peer-key-file', 'peer.key')] %}
+      {{ flag }}: {{ k8s_etcd_tls_dir }}/{{ name }}
+{% endfor %}
     serverCertSANs:
 {% for manager in k8s_managers %}
     - "{{ manager.ip }}"

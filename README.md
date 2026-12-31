@@ -29,6 +29,7 @@ yakir/
         +---bench               Launch, display, and save a kube-bench analysis
         +---cert_manager        Deploy certificate-manager helm chart and define Issuers for both letsencrypt and autosigned type
         +---cni                 Manage network plugins for Kubernetes : Flannel, Cilium, Calico
+        +---csr_approver        Deploy kubelet-csr-approver, which approves the kubelets' serving certificates for the inventory's nodes, and check the API server reaches every kubelet over verified TLS
         +---crio                Manage container engine installation and the default AppArmor profile of containers
         +---csi                 Deploy local-path, the default StorageClass
         +---gitops              Deploy Argo CD and the CloudNativePG operator, and register the ai-factory root application (skipped unless --gitops-repo is set)
@@ -74,7 +75,8 @@ requirements.txt            Python requirements for ansible installation
 | OpenTelemetry Collector | v0.163.2 | Cluster OTLP endpoint routing traces, metrics and logs to Tempo, Prometheus and Loki |
 | OpenTelemetry Operator | v0.162.0 | Auto-instrumentation of the pods that opt in through an Instrumentation resource |
 | Velero | v1.18.0 | Cluster Backup service, set a complete daily backup on external S3 service |
-| Kube-bench | v0.15.0 | Install kube-bench on first manager node, and launch analysis (with result output) on each playbook execution |
+| Kube-bench | v0.15.0 | Install kube-bench on first manager node, run the CIS 1.12 benchmark on each playbook execution, and show its failed checks |
+| kubelet-csr-approver | v1.2.16 | Approve the kubelets' serving certificate requests, only for the inventory's nodes and addresses |
 | Reloader | v1.4.22 | Restart the annotated workloads when a ConfigMap or a Secret they reference changes |
 | Reflector | v10.0.65 | Mirror an annotated ConfigMap or Secret into other namespaces, and keep the copies in step |
 | Argo CD | v3.5.3 | GitOps controller reconciling the ai-factory applications (deployed only with --gitops-repo) |
@@ -383,17 +385,71 @@ down): a machine given that address later would otherwise inherit them.
   `kube-ovn-pinger` (`kubectl -n kube-system delete pod -l app=ovn-central`, …), waiting for each
   to be Ready. If Kube-OVN was installed while the node had the wrong address, its chart baked
   that address into the controller's database address: run
-  `helm -n kube-system upgrade kube-ovn <chart> --version <installed version> --reuse-values` first. The kubelet then files a serving certificate request for the new address, which
-  nothing approves after the install. A serving certificate is trusted cluster-wide, so approve
-  only a request whose signer is `kubernetes.io/kubelet-serving`, whose requestor is
-  `system:node:<node>` and whose names, once decoded
-  (`kubectl get csr <name> -o jsonpath='{.spec.request}' | base64 -d | openssl req -noout -text`),
-  are exactly the node's host name and host address; `kubectl certificate deny` every other one,
-  including the stale requests for the old address.
+  `helm -n kube-system upgrade kube-ovn <chart> --version <installed version> --reuse-values` first. The kubelet then files a serving certificate request for the new address:
+  the [CSR approver](#control-plane-hardening) approves it when that address is an inventory node
+  address, and denies a request for any other address.
 - Container images live on the root filesystem (`/var/lib/containers`); the kubelet's
   `nodefs`/`imagefs` eviction thresholds protect the host.
 - With `--cloud-in-k8s`, Kube-OVN loads Open vSwitch and adds `ovn0` and iptables rules on the
   host itself. Removing it follows [Reverting](#reverting), then a reboot.
+
+### Control-plane hardening
+
+A fresh install passes these CIS Kubernetes Benchmark checks, which the `bench` role reports on
+every run (it prints the failed checks and the totals; the full report is saved in
+`/tmp/kube-bench-output-<host>.txt` on the first manager):
+
+- **etcd runs as a system user `etcd`** on every manager. The account has no login shell. An
+  existing account of that name is reused untouched, but only if it is a system account without a
+  login shell; otherwise the run stops.
+  - **Data directory:** `/var/lib/etcd` is owned by `etcd`, mode 0700.
+  - **Static pod:** kubeadm runs it with that UID and GID through a patch,
+    `/etc/kubernetes/patches/etcd+strategic.yaml`.
+  - **Certificates:** kubeadm's PKI directory stays `root:root`, so etcd serves with its own copies
+    of its serving and peer certificates and keys. They live in `/etc/kubernetes/etcd-tls`
+    (`etcd:etcd`, 0600; the directory is root's, open to the `etcd` group).
+    - They are made before etcd first starts, at init or before a manager joins.
+    - `yakir-etcd-tls-sync.path` copies them again whenever kubeadm rewrites the originals, for
+      example on `kubeadm certs renew` or `kubeadm upgrade`, and `yakir-etcd-tls-sync.timer`
+      checks them hourly in case systemd missed a change. etcd picks up a renewed certificate on
+      its next connection, without a restart.
+    - A replay copies them too (the `controlplane` tag, or a full run). The `etcd-user` tag only
+      covers the account, the data directory, the patch and the units.
+  - **Upgrades:** on a cluster created with this setup, always give `kubeadm upgrade apply` and
+    `kubeadm upgrade node` the option `--patches /etc/kubernetes/patches`. Without it, etcd's new
+    manifest keeps the flags that point at `/etc/kubernetes/etcd-tls` but loses the mount, so etcd
+    does not start and the upgrade rolls back. Never pass it on a cluster created before this
+    setup: etcd's data there is still root's, and the patched etcd would crash-loop.
+  - **etcdctl:** run it on the host as root, not through `kubectl exec`. The etcd container's user
+    cannot read `healthcheck-client.key`, for example:
+    `sudo ETCDCTL_API=3 etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/healthcheck-client.crt --key /etc/kubernetes/pki/etcd/healthcheck-client.key endpoint health`
+- **Profiling is off** on the API server, the controller manager and the scheduler
+  (`--profiling=false`).
+- **The API server verifies the kubelets' serving certificates** against the cluster CA
+  (`--kubelet-certificate-authority`). Kubelets request those certificates from the cluster CA
+  (`serverTLSBootstrap`), and [kubelet-csr-approver](https://github.com/postfinance/kubelet-csr-approver),
+  in `kube-csr-approver` (role `csr_approver`, tag `csr-approver`), approves a request, at
+  install and at every renewal, only when it comes from the node it names, that name is one of
+  the inventory's nodes, and each of its addresses is one of the inventory's node addresses; it
+  denies the others. An admission policy, `kubelet-serving-requesters`, refuses such a request
+  from any identity but an inventory node's, so a bootstrap token cannot mint a node name to get
+  one. The approver still cannot tell which address is whose: a node whose root is compromised
+  could get a certificate for another node's address (and for a name starting with its own). It
+  runs on the managers only, where a compromised worker cannot read its token, and its image is
+  pinned by digest. `/etc/kubernetes/kubeadm.conf`, which holds the bootstrap token, is root's,
+  mode 0600. The run then waits until the API server reaches every node's kubelet through the node
+  proxy, the path of `kubectl logs` and `exec`, and fails naming a node it cannot reach. A node
+  added later is approved once the role runs again with the new inventory.
+- **The kubelet's files are readable by root only**: `/var/lib/kubelet/config.yaml` is 0600, and
+  the kubelet unit and kubeadm's drop-in (`/lib/systemd/system/kubelet.service`,
+  `/lib/systemd/system/kubelet.service.d/10-kubeadm.conf`) carry a `dpkg-statoverride` to
+  `root root 0600`, which dpkg reapplies on every package upgrade (tag `kubelet-files`). Remove
+  one with `sudo dpkg-statoverride --remove <path>` (the mode stays until the next upgrade).
+
+The control-plane flags and etcd's user take effect when the cluster is created: a cluster
+installed before them keeps its static pod manifests. A replay still creates the `etcd` user, the
+patch, the data directory's owner, the certificate copies and their path unit, installs the
+approver and sets the file modes.
 
 ### Resetting a failed run
 
@@ -401,6 +457,21 @@ A failed run is reset with `kubeadm reset`, then removing `/etc/netplan/60-yakir
 (`netplan generate`, then `ip addr del` of the ingress address), the two `50-yakir-cpu.conf`
 slice drop-ins, the `50-yakir-local-path.conf` drop-ins of `kubelet.service` and `crio.service`, `/etc/ssh/sshd_config.d/10-yakir.conf`, `/etc/modules-load.d/br_netfilter.conf`, the `60-yakir-*.conf` files in `/etc/sysctl.d/`, the `yakir` ufw rules
 (`ufw status numbered`) and the `YAKIR` PAM blocks, before running again.
+
+On a manager, `kubeadm reset` leaves etcd's copies of the destroyed cluster's private keys in
+`/etc/kubernetes/etcd-tls`. Remove them, along with the rest of the control-plane hardening,
+when the host is not redeployed:
+
+```sh
+sudo systemctl disable --now yakir-etcd-tls-sync.path yakir-etcd-tls-sync.timer
+sudo rm -rf /etc/kubernetes/etcd-tls /etc/kubernetes/patches
+sudo rm -f /etc/systemd/system/yakir-etcd-tls-sync.{service,path,timer} \
+  /usr/local/libexec/yakir-etcd-tls-sync
+sudo systemctl daemon-reload
+sudo userdel etcd   # only if yakir created it
+sudo dpkg-statoverride --remove /lib/systemd/system/kubelet.service
+sudo dpkg-statoverride --remove /lib/systemd/system/kubelet.service.d/10-kubeadm.conf
+```
 
 ## Backup
 
@@ -1324,5 +1395,5 @@ settings: don't edit them here. The release title comes from the repository vari
 
 ## TODO
 
-- Secure k8s settings with CIS benchmark recommandations
+- The CIS benchmark checks still reported as failed by the `bench` role
 

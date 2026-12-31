@@ -18,8 +18,19 @@
   ansible.builtin.import_tasks: node_ip.yml
   tags: ["kubelet-node-ip"]
 
+# Before kubeadm: etcd's first start must find its user, data directory and
+# patch in place.
+- name: Prepare etcd's non-root user on manager nodes
+  when: k8s_managers_group_name in group_names
+  ansible.builtin.import_tasks: etcd_user.yml
+  tags: ["etcd-user"]
+
 - name: Kubernetes install via kubeadm
   ansible.builtin.import_tasks: kubeadm.yml
+
+- name: Restrict the kubelet's unit and configuration files
+  ansible.builtin.import_tasks: kubelet_files.yml
+  tags: ["kubelet-files"]
 
 - name: Write kubeconfig on manager node
   when: k8s_managers_group_name in group_names

@@ -1,0 +1,83 @@
+---
+
+# Kubelets serve with certificates the cluster CA signs (serverTLSBootstrap),
+# which the API server verifies (--kubelet-certificate-authority). Nothing in
+# Kubernetes approves those CSRs: without this controller a node's first
+# certificate, and every renewal, would wait forever and logs/exec would fail.
+- name: Create the CSR approver namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ csr_approver_namespace }}"
+        labels:
+          kubernetes.io/metadata.name: "{{ csr_approver_namespace }}"
+          name: "{{ csr_approver_namespace }}"
+          pod-security.kubernetes.io/enforce: restricted
+
+- name: Add the kubelet-csr-approver chart repo
+  kubernetes.core.helm_repository:
+    name: kubelet-csr-approver
+    repo_url: "{{ csr_approver_repo }}"
+
+# Before the approver: no window where any node identity could get a serving
+# certificate for an inventory address.
+- name: Let only the inventory's nodes request kubelet serving certificates
+  kubernetes.core.k8s:
+    state: present
+    template: kubelet-serving-requesters-policy.yml.j2
+
+# A CSR is approved when its requester is the node it names (system:node:<name>),
+# that name is one of the inventory's, and each of its IP addresses is one of
+# the inventory's node addresses - any node's, the controller cannot tell which
+# is whose. Node names need not resolve in the cluster's DNS on bare metal.
+# It runs on the managers only: its token may approve any kubelet serving CSR,
+# and NodeRestriction keeps a worker from giving itself the manager label.
+- name: Deploy the kubelet serving CSR approver
+  kubernetes.core.helm:
+    name: kubelet-csr-approver
+    chart_ref: kubelet-csr-approver/kubelet-csr-approver
+    chart_version: "{{ csr_approver_chart_version }}"
+    release_namespace: "{{ csr_approver_namespace }}"
+    values:
+      providerRegex: >-
+        ^({{ csr_approver_nodes | map(attribute='name') | map('regex_escape') | join('|') }})$
+      providerIpPrefixes: "{{ csr_approver_nodes | map(attribute='ip') | map('regex_replace', '$', '/32') | list }}"
+      bypassDnsResolution: true
+      allowedDnsNames: 1
+      image:
+        tag: "v{{ csr_approver_chart_version }}@{{ csr_approver_image_digest }}"
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+
+# Terminal pods are excluded, not matched by --all: an Evicted corpse never goes
+# Ready and holds the wait for its full timeout. Pending must stay in the set -
+# kubectl resolves the match once, so a Running-only filter would pass early.
+- name: Wait for the CSR approver pods to become ready
+  ansible.builtin.command: >-
+    kubectl wait pod --namespace={{ csr_approver_namespace }}
+    --field-selector=status.phase!=Failed,status.phase!=Succeeded
+    --for=condition=Ready --timeout=600s
+  register: csr_approver_wait
+  until: csr_approver_wait is succeeded
+  retries: 3
+  delay: 10
+  changed_when: false
+
+# The node proxy is the path of logs and exec: the API server dials the kubelet
+# and checks its serving certificate against the cluster CA. It answers once the
+# node's CSR is approved and the kubelet has picked up its certificate.
+- name: Wait until the API server reaches each kubelet over verified TLS
+  ansible.builtin.command: "kubectl get --raw /api/v1/nodes/{{ item.name }}/proxy/healthz"
+  loop: "{{ csr_approver_nodes }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: csr_approver_kubelet_reach
+  until: csr_approver_kubelet_reach is succeeded
+  retries: 30
+  delay: 10
+  changed_when: false
+
+...

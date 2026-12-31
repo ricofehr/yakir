@@ -57,6 +57,10 @@
   roles:
     - role: cni
       tags: ["cluster", "cni"]
+    # Right after the pod network: kubelets have no serving certificate, so no
+    # logs, exec or metrics, until it approves their CSRs.
+    - role: csr_approver
+      tags: ["cluster", "csr-approver"]
     - role: csi
       tags: ["cluster", "csi"]
     - role: postinstall

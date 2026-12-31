@@ -1,0 +1,7 @@
+---
+
+csr_approver_chart_version: "{{ global_csr_approver_version }}"
+csr_approver_image_digest: "{{ global_csr_approver_image_digest }}"
+csr_approver_nodes: "{{ global_k8s_managers + global_k8s_nodes }}"
+
+...
