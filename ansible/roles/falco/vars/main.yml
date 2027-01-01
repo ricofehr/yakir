@@ -1,0 +1,43 @@
+---
+
+# Falco runs with host-level visibility on every node: it is installed only from
+# the chart archive this role was written against, its images only by digest,
+# and the plugins only from tarballs whose checksum is pinned here. Bump them
+# together with falco_version: chart, images, plugins.
+falco_chart: "falco"
+falco_chart_url: "https://github.com/falcosecurity/charts/releases/download/{{ falco_chart }}-{{ falco_version }}/{{ falco_chart }}-{{ falco_version }}.tgz"
+falco_chart_sha256: "b8a1aa984c3d513ab1639be760e6a07a9eb203d4da77a45a1512d382b6d3687d"
+# The chart writes repository:tag, so a tag carrying a digest pins the image.
+falco_image_repository: "falcosecurity/falco"
+falco_image_tag: "0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e"
+falco_image: "docker.io/{{ falco_image_repository }}:{{ falco_image_tag }}"
+falco_sidekick_image_tag: "2.35.1@sha256:a9bb60d2c7742febd912315ca1155839abc0199bf322c58d3adbb8b0849fadb9"
+# The k8saudit source's plugins: the Falco image bundles only the container
+# plugin. Upstream publishes no checksum for them; these are the files the role
+# was tested with.
+falco_plugin_url: "https://download.falco.org/plugins/stable"
+falco_plugin_arch: "{{ {'amd64': 'x86_64', 'arm64': 'aarch64'}[global_linux_arch] }}"
+falco_plugins:
+  - name: k8saudit
+    version: "0.18.0"
+    sha256:
+      x86_64: "180046ef8a1cf49fb042d86a51dc2a01e1fd19cc9b31a469bcca2272c2e0abcb"
+      aarch64: "e1f7037898381a2c77d2f82fb89601d8e305ac5908c45d75e7df5ccdd8b5561f"
+  - name: json
+    version: "0.7.4"
+    sha256:
+      x86_64: "d1370d6387f9ae0d622cad3673701aac4d9e61a78e3af77089146dc111972117"
+      aarch64: "26842762c7a49323d3753bc67cea7f36ca67b159450fde4fcadb460c6828a2ad"
+falco_plugin_dir: "/usr/share/yakir/falco-plugins"
+
+falco_release: "falco"
+falco_k8saudit_name: "falco-k8saudit"
+# Where the k8saudit source reads its configuration inside its pod: not
+# /etc/falco, whose config.d would load the container plugin it has no use for.
+falco_k8saudit_config_dir: "/etc/falco-yakir"
+falco_sidekick_url: "http://{{ falco_release }}-falcosidekick.{{ falco_namespace }}.svc.cluster.local:2801/"
+# The control-plane nodes: where kube-apiserver sends its audit events.
+falco_control_plane_selector: "node-role.kubernetes.io/control-plane"
+falco_sidekick_severity_map: "warning:warning,error:warning,critical:critical,alert:critical,emergency:critical"
+
+...

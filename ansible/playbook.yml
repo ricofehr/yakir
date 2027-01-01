@@ -23,6 +23,9 @@
       tags: ["core"]
     - role: linux_hardening
       tags: ["core", "hardening"]
+    # Records changes to security-relevant files and root commands by people.
+    - role: host_audit
+      tags: ["core", "auditd"]
     - role: crio
       tags: ["core"]
 
@@ -79,6 +82,9 @@
       tags: ["cluster", "logcollect"]
     - role: tracing
       tags: ["cluster", "tracing"]
+    # After monitoring and logcollect: its alerts go to Alertmanager, its events to Loki.
+    - role: falco
+      tags: ["cluster", "falco"]
     - role: backup
       tags: ["cluster", "backup"]
       when: backup_s3_accesskey_secret != ""

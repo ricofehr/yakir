@@ -15,6 +15,9 @@ logcollect_basic_auth_username: "loki"
 logcollect_nextsre_namespace: "nextsre"
 
 logcollect_fluentbit_version: "0.56.0"
+# The audit logs Fluent Bit ships besides the containers' (k8s and host_audit roles).
+logcollect_kube_audit_log: "/var/log/kubernetes/audit/audit.log"
+logcollect_auditd_log: "/var/log/audit/audit.log"
 logcollect_loki_version: "7.3.0"
 
 # loki traces itself and grafana links trace ids in log lines to tempo.

@@ -1,0 +1,56 @@
+---
+
+# yakir's own rules file. augenrules merges every file of rules.d, putting the
+# control lines of the package's audit.rules (flush, buffer size, failure mode)
+# first whatever the order, and leaves the host's own files untouched.
+host_audit_rules_file: /etc/audit/rules.d/50-yakir.rules
+host_audit_conf_file: /etc/audit/auditd.conf
+
+# Paths watched for writes and attribute changes, grouped by audit key. A watch
+# on a directory covers everything below it, provided the directory exists when
+# the rules load: host_audit_watched_dirs are created beforehand on a host that
+# is not a node yet.
+host_audit_watches:
+  identity:
+    - /etc/passwd
+    - /etc/group
+    - /etc/shadow
+    - /etc/gshadow
+    - /etc/security/opasswd
+  sudoers:
+    - /etc/sudoers
+    - /etc/sudoers.d
+  sshd:
+    - /etc/ssh/sshd_config
+    - /etc/ssh/sshd_config.d
+  kube-config:
+    - /etc/kubernetes
+  kubelet:
+    - /var/lib/kubelet/config.yaml
+    - /var/lib/kubelet/pki
+    - /etc/default/kubelet
+  cron:
+    - /etc/crontab
+    - /etc/cron.d
+    - /etc/cron.hourly
+    - /etc/cron.daily
+    - /etc/cron.weekly
+    - /etc/cron.monthly
+    - /var/spool/cron
+  systemd:
+    - /etc/systemd/system
+    - /usr/lib/systemd/system
+  audit-config:
+    - /etc/audit
+
+# The login uid of a human user: set, and at least the first regular uid.
+# Containers and system services have no login uid, so they never match.
+# The watched directories kubeadm and the kubelet create, with the modes they use.
+host_audit_watched_dirs:
+  - {path: /etc/kubernetes, mode: "0755"}
+  - {path: /var/lib/kubelet, mode: "0700"}
+  - {path: /var/lib/kubelet/pki, mode: "0755"}
+
+host_audit_human_session: "-F auid>=1000 -F auid!=unset"
+
+...

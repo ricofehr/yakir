@@ -1,0 +1,57 @@
+# Managed by yakir (falco role): the syscall release, on every node.
+image:
+  registry: docker.io
+  repository: "{{ falco_image_repository }}"
+  tag: "{{ falco_image_tag }}"
+driver:
+  kind: modern_ebpf
+  modernEbpf:
+    # BPF, PERFMON, SYS_RESOURCE and SYS_PTRACE instead of a privileged container.
+    leastPrivileged: true
+# The chart runs no driver loader for modern_ebpf. Turning the loader off
+# explicitly would mount the host's /boot, /lib/modules and /usr instead.
+# Nothing is fetched at runtime: the rules come with the image and this release,
+# the container plugin with the image.
+falcoctl:
+  artifact:
+    install:
+      enabled: false
+    follow:
+      enabled: false
+collectors:
+  containerEngine:
+    engines:
+      docker:
+        enabled: false
+      podman:
+        enabled: false
+      containerd:
+        enabled: false
+      cri:
+        enabled: true
+        sockets: ["/run/crio/crio.sock"]
+  kubernetes:
+    enabled: false
+customRules:
+  yakir_rules.yaml: |-
+    {{ lookup('ansible.builtin.template', 'falco_rules.yaml.j2') | indent(4) }}
+falco:
+  priority: notice
+  json_output: true
+  json_include_output_property: true
+  json_include_tags_property: true
+falcosidekick:
+  enabled: true
+  fullfqdn: true
+  replicaCount: 1
+  image:
+    tag: "{{ falco_sidekick_image_tag }}"
+  webui:
+    enabled: false
+  config:
+    alertmanager:
+      hostport: "{{ falco_alertmanager_url }}"
+      endpoint: /api/v2/alerts
+      minimumpriority: warning
+      customseveritymap: "{{ falco_sidekick_severity_map }}"
+      expireafter: "{{ falco_sidekick_expire_after }}"

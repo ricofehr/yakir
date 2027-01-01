@@ -1,0 +1,109 @@
+---
+
+- name: Install auditd
+  become: true
+  ansible.builtin.apt:
+    name: auditd
+    state: present
+
+# Only one daemon can hold the kernel's audit socket. On a shared host another
+# consumer (an EDR agent, go-audit) may own it already: say so instead of
+# fighting over it.
+- name: Start auditd, or name the process that already owns the audit socket
+  become: true
+  block:
+    - name: Enable and start auditd
+      ansible.builtin.systemd_service:
+        name: auditd
+        enabled: true
+        state: started
+  rescue:
+    - name: Read which process owns the kernel audit socket
+      ansible.builtin.command: auditctl -s
+      register: host_audit_status
+      changed_when: false
+      failed_when: false
+
+    - name: Stop on the auditd start failure
+      ansible.builtin.fail:
+        msg: >-
+          auditd did not start on {{ inventory_hostname }}. The kernel reports
+          the audit daemon as: {{ host_audit_status.stdout_lines | select('match', '^pid ') | first | default('unknown') }}.
+          If another audit consumer runs on this host, settle which one keeps the
+          audit socket before running again.
+
+# A directory watch only covers what is below it when the directory exists as
+# the rules load; kubeadm and the kubelet create these later on a new node.
+# Created only when missing: an existing one keeps the mode its owner gave it.
+- name: Look for the directories the Kubernetes audit watches cover
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop: "{{ host_audit_watched_dirs }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: host_audit_dirs
+
+- name: Create the missing directories the Kubernetes audit watches cover
+  become: true
+  ansible.builtin.file:
+    path: "{{ item.item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.item.mode }}"
+  loop: "{{ host_audit_dirs.results | rejectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
+- name: Look for the privilege tools whose runs are recorded
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ host_audit_privileged_tools }}"
+  register: host_audit_tools
+
+- name: Write yakir's audit rules beside the host's own
+  become: true
+  ansible.builtin.template:
+    src: 50-yakir.rules.j2
+    dest: "{{ host_audit_rules_file }}"
+    owner: root
+    group: root
+    mode: '0640'
+  vars:
+    host_audit_tools_present: >-
+      {{ host_audit_tools.results | selectattr('stat.exists') | map(attribute='item') | list }}
+  notify: Load the audit rules
+
+- name: Set auditd's log rotation and disk-space actions
+  become: true
+  ansible.builtin.lineinfile:
+    path: "{{ host_audit_conf_file }}"
+    regexp: '^\s*{{ item.key }}\s*='
+    line: "{{ item.key }} = {{ item.value }}"
+  loop: "{{ host_audit_conf | dict2items }}"
+  notify: Reload the auditd configuration
+
+# Now: a rules file that does not load would otherwise only show up in the
+# next run's handler, with this run reported green.
+- name: Load the audit rules and configuration now if they changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the loaded audit rules
+  become: true
+  ansible.builtin.command: auditctl -l
+  register: host_audit_loaded
+  changed_when: false
+
+- name: Check yakir's audit rules are loaded
+  ansible.builtin.assert:
+    # auditctl -l prints a watch's key as -k, a syscall rule's as -F key=.
+    that: host_audit_loaded.stdout is search('(-k |key=)' ~ item ~ '(\\s|$)', multiline=True)
+    fail_msg: >-
+      No loaded audit rule carries the key {{ item }} on {{ inventory_hostname }}:
+      {{ host_audit_rules_file }} did not load. Run augenrules --load there to see why.
+    quiet: true
+  loop: >-
+    {{ host_audit_watches.keys() | list + ['privileged-exec']
+       + (['privileged-tool'] if host_audit_tools_present | length > 0 else []) }}
+
+...

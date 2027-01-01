@@ -76,4 +76,15 @@ k8s_metric_repo: https://github.com/kubernetes-sigs/metrics-server
 # Inotify instances per user on every node (kernel default 128).
 k8s_inotify_max_user_instances: 8192
 
+# kube-apiserver audit log: where its policy and webhook configuration live on
+# each manager, where it writes, and what it keeps (days, files, megabytes per
+# file: kube-bench's CIS audit-log checks).
+k8s_audit_dir: /etc/kubernetes/audit
+k8s_audit_log_dir: /var/log/kubernetes/audit
+k8s_audit_log_maxage: 30
+k8s_audit_log_maxbackup: 10
+k8s_audit_log_maxsize: 100
+# Falco's k8saudit source on the manager's loopback.
+k8s_audit_webhook_port: 9765
+
 ...

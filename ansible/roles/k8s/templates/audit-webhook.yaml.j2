@@ -1,0 +1,16 @@
+# Managed by yakir. Falco's k8saudit source on this manager's loopback.
+apiVersion: v1
+kind: Config
+clusters:
+  - name: falco
+    cluster:
+      server: http://127.0.0.1:{{ k8s_audit_webhook_port }}/k8s-audit
+contexts:
+  - name: falco
+    context:
+      cluster: falco
+      user: falco
+current-context: falco
+users:
+  - name: falco
+    user: {}

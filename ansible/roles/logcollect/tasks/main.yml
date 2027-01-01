@@ -220,6 +220,11 @@
     chart_version: "{{ logcollect_fluentbit_version }}"
     release_namespace: "{{ logcollect_namespace }}"
     values:
+      # The managers write the API audit log: Fluent Bit runs there too.
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
       env:
         - name: NODE_NAME
           valueFrom:
@@ -259,6 +264,22 @@
               Tag host.*
               Systemd_Filter _SYSTEMD_UNIT=kubelet.service
               Read_From_Tail On
+          [INPUT]
+              Name              tail
+              Tag               kubeaudit.*
+              Path              {{ logcollect_kube_audit_log }}
+              Parser            json
+              DB                /var/log/flb_kubeaudit.db
+              Mem_Buf_Limit     5MB
+              Buffer_Max_Size   1MB
+              Skip_Long_Lines   On
+          [INPUT]
+              Name              tail
+              Tag               auditd.*
+              Path              {{ logcollect_auditd_log }}
+              DB                /var/log/flb_auditd.db
+              Mem_Buf_Limit     5MB
+              Skip_Long_Lines   On
         filters: |
           [FILTER]
               Name                kubernetes
@@ -268,6 +289,12 @@
               Keep_Log            Off
               K8S-Logging.Parser  On
               K8S-Logging.Exclude  On
+          # The arguments and keystrokes auditd and sudo record (deploy secrets among
+          # them) stay in the host's own log: Loki gets who ran which binary.
+          [FILTER]
+              Name                grep
+              Match               auditd.*
+              Exclude             log ^type=(EXECVE|PROCTITLE|USER_CMD|TTY|USER_TTY)\s
         outputs: |
           [OUTPUT]
               Name            loki
@@ -289,6 +316,26 @@
               http_passwd     ${LOKI_PASSWORD}
               labels          job=systemd, node=${NODE_NAME}
               line_format     json
+              Retry_Limit     False
+          [OUTPUT]
+              Name            loki
+              Match           kubeaudit.*
+              Host            loki-gateway.{{ logcollect_namespace }}.svc.cluster.local
+              Port            80
+              http_user       ${LOKI_USERNAME}
+              http_passwd     ${LOKI_PASSWORD}
+              labels          job=kube-audit, node=${NODE_NAME}
+              line_format     json
+              Retry_Limit     False
+          [OUTPUT]
+              Name            loki
+              Match           auditd.*
+              Host            loki-gateway.{{ logcollect_namespace }}.svc.cluster.local
+              Port            80
+              http_user       ${LOKI_USERNAME}
+              http_passwd     ${LOKI_PASSWORD}
+              labels          job=auditd, node=${NODE_NAME}
+              drop_single_key raw
               Retry_Limit     False
       customParsers: |
         [PARSER]

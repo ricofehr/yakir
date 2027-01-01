@@ -1,0 +1,12 @@
+---
+
+falco_version: "{{ global_falco_version }}"
+falco_managers_group_name: "{{ global_managers_group_name }}"
+falco_k8saudit_port: "{{ global_api_audit_webhook_port }}"
+falco_alertmanager_url: "http://prometheus-alertmanager.{{ monitoring_namespace }}.svc.cluster.local:9093"
+# Every node's own address, and the ingress address on the first manager.
+falco_node_addresses: >-
+  {{ ((global_k8s_managers + global_k8s_nodes) | map(attribute='ip') | list
+      + [global_controlplane_endpoint_ip]) | unique | list }}
+
+...

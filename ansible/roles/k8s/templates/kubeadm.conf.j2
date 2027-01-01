@@ -26,6 +26,17 @@ apiServer:
     # Kubelets serve with certificates the cluster CA signs (serverTLSBootstrap
     # below, approved by the csr_approver role): the API server checks them.
     kubelet-certificate-authority: /etc/kubernetes/pki/ca.crt
+{% for key, value in k8s_audit_extra_args.items() %}
+    {{ key }}: "{{ value }}"
+{% endfor %}
+  extraVolumes:
+{% for volume in k8s_audit_extra_volumes %}
+    - name: {{ volume.name }}
+      hostPath: "{{ volume.hostPath }}"
+      mountPath: "{{ volume.mountPath }}"
+      readOnly: {{ volume.readOnly | default(false) | lower }}
+      pathType: {{ volume.pathType }}
+{% endfor %}
   certSANs:
     - "{{ k8s_controlplane_endpoint }}"
     - "{{ k8s_controlplane_endpoint_ip }}"

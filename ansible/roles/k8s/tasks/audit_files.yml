@@ -1,0 +1,41 @@
+---
+
+# Before kubeadm: the kube-apiserver of a new manager starts with these flags
+# and refuses to start without the files they name.
+- name: Note whether kube-apiserver already runs on this manager
+  ansible.builtin.stat:
+    path: "{{ k8s_apiserver_manifest }}"
+  register: k8s_apiserver_manifest_before
+
+- name: Create the kube-apiserver audit directories
+  become: true
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop:
+    - "{{ k8s_audit_dir }}"
+    - "{{ k8s_audit_log_dir }}"
+
+- name: Write the kube-apiserver audit policy and its webhook to Falco
+  become: true
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0600'
+    # The previous policy, for the operator to restore if the new one fails.
+    backup: true
+  loop:
+    - src: audit-policy.yaml.j2
+      dest: "{{ k8s_audit_policy_file }}"
+    - src: audit-webhook.yaml.j2
+      dest: "{{ k8s_audit_webhook_file }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  register: k8s_audit_files
+
+...

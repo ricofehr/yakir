@@ -1,0 +1,15 @@
+---
+
+- name: Load the audit rules
+  become: true
+  ansible.builtin.command: augenrules --load
+  changed_when: true
+
+# systemd refuses a manual stop or restart of auditd; SIGHUP makes it reread
+# auditd.conf.
+- name: Reload the auditd configuration
+  become: true
+  ansible.builtin.command: systemctl kill --signal=SIGHUP auditd
+  changed_when: true
+
+...

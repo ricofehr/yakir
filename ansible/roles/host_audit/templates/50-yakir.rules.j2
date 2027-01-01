@@ -1,0 +1,20 @@
+## Managed by yakir (host_audit role): the host's other rules.d files are its own.
+## No -D and no -e here: the flush and buffer settings stay in the package's
+## audit.rules (augenrules puts them first whatever the file order), and the
+## rules are never made immutable.
+
+{% for key, paths in host_audit_watches.items() %}
+{%   for path in paths %}
+-w {{ path }} -p wa -k {{ key }}
+{%   endfor %}
+{% endfor %}
+
+## Programs run as root by a human login session.
+{% for arch in ['b64', 'b32'] %}
+-a always,exit -F arch={{ arch }} -S execve -F euid=0 {{ host_audit_human_session }} -k privileged-exec
+{% endfor %}
+
+## Every run of a privilege tool from a human login session.
+{% for tool in host_audit_tools_present %}
+-a always,exit -F path={{ tool }} -F perm=x {{ host_audit_human_session }} -k privileged-tool
+{% endfor %}

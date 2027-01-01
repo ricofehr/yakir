@@ -1,0 +1,226 @@
+---
+
+# A cluster built before the audit flags were in kubeadm.conf.j2 has neither
+# them in kubeadm's stored ClusterConfiguration nor in the running manifest.
+# Both are brought in line here, one manager at a time (the play is serial):
+# the stored configuration first, so a later kubeadm upgrade keeps the flags,
+# then this manager's manifest, rendered by kubeadm from that configuration.
+- name: Read kubeadm's stored cluster configuration
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: kubeadm-config
+    namespace: kube-system
+  register: k8s_kubeadm_config
+
+# kubeadm stores extraArgs as a map up to v1beta3 and as a name/value list from
+# v1beta4 on; extraVolumes have the same shape in both.
+- name: Compare the stored kube-apiserver settings with the audit ones
+  ansible.builtin.set_fact:
+    k8s_audit_stored: "{{ stored }}"
+    k8s_audit_args_list: "{{ args_list }}"
+    k8s_audit_config_missing: >-
+      {{ (stored_args | combine(k8s_audit_extra_args)) != stored_args
+         or (k8s_audit_extra_volumes | reject('in', volumes) | list | length > 0) }}
+  vars:
+    stored: "{{ k8s_kubeadm_config.resources[0].data.ClusterConfiguration | from_yaml }}"
+    args_list: "{{ stored.apiVersion is search('v1beta4') }}"
+    api_server: "{{ stored.apiServer | default({}) }}"
+    stored_args: >-
+      {{ (api_server.extraArgs | default([]) | items2dict(key_name='name', value_name='value'))
+         if args_list else (api_server.extraArgs | default({})) }}
+    volumes: "{{ api_server.extraVolumes | default([]) }}"
+
+- name: Build the cluster configuration with the audit settings
+  ansible.builtin.set_fact:
+    k8s_audit_desired: >-
+      {{ k8s_audit_stored | combine({'apiServer': api_server | combine({
+           'extraArgs': merged_args, 'extraVolumes': volumes})}) }}
+  vars:
+    api_server: "{{ k8s_audit_stored.apiServer | default({}) }}"
+    audit_names: "{{ k8s_audit_extra_args.keys() | list }}"
+    volume_names: "{{ k8s_audit_extra_volumes | map(attribute='name') | list }}"
+    merged_args: >-
+      {{ (api_server.extraArgs | default([]) | rejectattr('name', 'in', audit_names) | list)
+         + (k8s_audit_extra_args | dict2items(key_name='name', value_name='value') | sort(attribute='name'))
+         if k8s_audit_args_list
+         else (api_server.extraArgs | default({}) | combine(k8s_audit_extra_args)) }}
+    volumes: >-
+      {{ (api_server.extraVolumes | default([]) | rejectattr('name', 'in', volume_names) | list)
+         + k8s_audit_extra_volumes }}
+
+- name: Store the audit settings in kubeadm's cluster configuration
+  when: k8s_audit_config_missing | bool
+  kubernetes.core.k8s:
+    state: patched
+    api_version: v1
+    kind: ConfigMap
+    name: kubeadm-config
+    namespace: kube-system
+    definition:
+      data:
+        ClusterConfiguration: "{{ k8s_audit_desired | to_nice_yaml(indent=2) }}"
+
+- name: Read this manager's kube-apiserver manifest
+  become: true
+  ansible.builtin.slurp:
+    src: "{{ k8s_apiserver_manifest }}"
+  register: k8s_apiserver_manifest_content
+
+- name: List the audit flags and mounts this manager's kube-apiserver lacks
+  ansible.builtin.set_fact:
+    k8s_apiserver_audit_missing: >-
+      {{ (expected_flags | reject('in', container.command | default([])) | list)
+         + (expected_mounts | reject('in', container.volumeMounts | default([]) | map(attribute='mountPath')) | list) }}
+  vars:
+    manifest: "{{ k8s_apiserver_manifest_content.content | b64decode | from_yaml }}"
+    container: "{{ manifest.spec.containers | selectattr('name', 'equalto', 'kube-apiserver') | first }}"
+    expected_flags: >-
+      {{ k8s_audit_extra_args.keys() | map('regex_replace', '^', '--')
+         | zip(k8s_audit_extra_args.values()) | map('join', '=') | list }}
+    expected_mounts: "{{ k8s_audit_extra_volumes | map(attribute='mountPath') | list }}"
+
+- name: Checksum the audit policy and webhook files on this manager
+  become: true
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+  loop:
+    - "{{ k8s_audit_policy_file }}"
+    - "{{ k8s_audit_webhook_file }}"
+  register: k8s_audit_files_stat
+
+- name: Read the checksum of the audit files kube-apiserver loaded
+  become: true
+  ansible.builtin.slurp:
+    src: "{{ k8s_audit_loaded_stamp }}"
+  register: k8s_audit_loaded
+  failed_when: false
+
+# The files are only read at start: new ones on an unchanged manifest need a
+# restart too. Not on a manager whose kube-apiserver this run just created.
+- name: Decide whether this manager's kube-apiserver restarts
+  ansible.builtin.set_fact:
+    k8s_audit_checksum: "{{ checksum }}"
+    k8s_apiserver_rewrite: "{{ k8s_apiserver_audit_missing | length > 0 }}"
+    k8s_apiserver_reread: >-
+      {{ k8s_apiserver_audit_missing | length == 0
+         and k8s_apiserver_manifest_before.stat.exists
+         and (k8s_audit_loaded.content | default('') | b64decode | trim) != checksum }}
+  vars:
+    checksum: "{{ k8s_audit_files_stat.results | map(attribute='stat.checksum') | join(' ') | hash('sha256') }}"
+
+- name: Restart this manager's kube-apiserver with the audit settings
+  when: k8s_apiserver_rewrite | bool or k8s_apiserver_reread | bool
+  become: true
+  block:
+    - name: Note the running kube-apiserver container
+      ansible.builtin.command: "{{ k8s_crictl }} ps --name kube-apiserver --state running --quiet"
+      register: k8s_apiserver_container_before
+      changed_when: false
+
+    - name: Back up the kube-apiserver manifest outside the manifests directory
+      when: k8s_apiserver_rewrite | bool
+      ansible.builtin.copy:
+        src: "{{ k8s_apiserver_manifest }}"
+        dest: "{{ k8s_apiserver_manifest_backup }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Write kubeadm's configuration for this manager's kube-apiserver
+      when: k8s_apiserver_rewrite | bool
+      ansible.builtin.copy:
+        dest: "{{ k8s_apiserver_phase_config }}"
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          apiVersion: {{ k8s_audit_desired.apiVersion }}
+          kind: InitConfiguration
+          localAPIEndpoint:
+            advertiseAddress: "{{ k8s_node_ip }}"
+            bindPort: {{ k8s_controlplane_port | int }}
+          nodeRegistration:
+            name: "{{ inventory_hostname }}"
+            criSocket: unix:///var/run/crio/crio.sock
+          ---
+          {{ k8s_audit_desired | to_nice_yaml(indent=2) }}
+
+    - name: Render the kube-apiserver manifest from kubeadm's configuration
+      when: k8s_apiserver_rewrite | bool
+      ansible.builtin.command: kubeadm init phase control-plane apiserver --config {{ k8s_apiserver_phase_config }}
+      changed_when: true
+
+    - name: Remove kubeadm's configuration for this manager's kube-apiserver
+      when: k8s_apiserver_rewrite | bool
+      ansible.builtin.file:
+        path: "{{ k8s_apiserver_phase_config }}"
+        state: absent
+
+    # 30 seconds to drain its requests and watches before it is killed.
+    - name: Stop kube-apiserver so the kubelet starts it again on the new files
+      when: k8s_apiserver_reread | bool
+      ansible.builtin.command: >-
+        {{ k8s_crictl }} stop --timeout 30 {{ k8s_apiserver_container_before.stdout_lines | join(' ') }}
+      changed_when: true
+
+    # /readyz alone could still be the old container answering. A timeout here
+    # falls through to the check below, which says how to recover.
+    - name: Wait for the kubelet to run a new kube-apiserver container
+      ansible.builtin.command: "{{ k8s_crictl }} ps --name kube-apiserver --state running --quiet"
+      register: k8s_apiserver_container_after
+      until:
+        - k8s_apiserver_container_after.stdout | length > 0
+        - k8s_apiserver_container_after.stdout != k8s_apiserver_container_before.stdout
+      retries: 30
+      delay: 5
+      changed_when: false
+      failed_when: false
+
+# Before the play moves to the next manager: never two control planes down.
+- name: Wait for this manager's kube-apiserver to be ready
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ k8s_controlplane_port }}/readyz"
+    validate_certs: false
+    return_content: true
+  register: k8s_apiserver_readyz
+  until: k8s_apiserver_readyz.status == 200 and k8s_apiserver_readyz.content == 'ok'
+  retries: 36
+  delay: 5
+  failed_when: false
+
+- name: Stop when kube-apiserver did not come back
+  ansible.builtin.assert:
+    that:
+      - k8s_apiserver_readyz.status == 200 and k8s_apiserver_readyz.content == 'ok'
+      - >-
+        k8s_apiserver_container_after is skipped
+        or (k8s_apiserver_container_after.stdout | length > 0
+            and k8s_apiserver_container_after.stdout != k8s_apiserver_container_before.stdout)
+    fail_msg: >-
+      kube-apiserver on {{ inventory_hostname }} is not running again after its
+      audit settings changed. {{ restore }} Then look at the container's logs
+      (crictl ps -a --name kube-apiserver).
+    quiet: true
+  vars:
+    policy_backup: "{{ k8s_audit_files.results[0].backup_file | default('') }}"
+    restore: >-
+      {{ ('The manifest it ran before is ' ~ k8s_apiserver_manifest_backup ~ ': copy it back into '
+          ~ (k8s_apiserver_manifest | dirname) ~ ' to restore it.')
+         if k8s_apiserver_rewrite | bool
+         else ('The previous policy is ' ~ policy_backup ~ ': copy it over ' ~ k8s_audit_policy_file ~ ' to restore it.')
+         if policy_backup
+         else ('Check ' ~ k8s_audit_policy_file ~ ' and ' ~ k8s_audit_webhook_file ~ '.') }}
+
+- name: Record the audit files this manager's kube-apiserver loaded
+  become: true
+  ansible.builtin.copy:
+    dest: "{{ k8s_audit_loaded_stamp }}"
+    content: "{{ k8s_audit_checksum }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+
+...

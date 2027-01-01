@@ -9,5 +9,6 @@ logcollect_loki_storage_class: "{{ global_storage_class }}"
 logcollect_fluentbit_version: "{{ global_fluentbit_version }}"
 logcollect_loki_version: "{{ global_loki_version }}"
 logcollect_otlp_grpc_endpoint: "{{ global_otlp_grpc_endpoint }}"
+logcollect_kube_audit_log: "{{ global_api_audit_log_dir }}/audit.log"
 
 ...
