@@ -140,6 +140,7 @@
     name: cilium
     chart_ref: "cilium-cni/cilium"
     chart_version: "{{ cni_cilium_version }}"
+    update_repo_cache: true
     release_namespace: "{{ cni_cilium_namespace }}"
     release_values:
       ipam:

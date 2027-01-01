@@ -1,30 +1,90 @@
 ---
 
-- name: Download Kube-bench
-  ansible.builtin.get_url:
-    url: "{{ bench_release_url }}"
-    dest: "{{ ansible_facts['env']['HOME'] }}/kube-bench.tar.gz"
-    mode: '0644'
+# The binary and its cfg/ come from the same archive: both are replaced when the
+# installed binary is not the pinned version or the benchmark's checks are gone,
+# and left alone otherwise.
+- name: Read the installed kube-bench version
+  ansible.builtin.command: /usr/local/bin/kube-bench version
+  register: bench_installed
+  changed_when: false
+  failed_when: false
 
-- name: Extract Kube-bench
-  ansible.builtin.unarchive:
-    src: "kube-bench.tar.gz"
-    dest: "{{ ansible_facts['env']['HOME'] }}"
-    remote_src: true
+- name: Look for the pinned benchmark's checks
+  ansible.builtin.stat:
+    path: "{{ bench_home }}/cfg/cis-{{ bench_cis_version }}"
+  register: bench_cfg
 
-- name: Install kube-bench
+- name: Download and install the pinned kube-bench
+  when: >-
+    bench_installed.rc != 0
+    or bench_installed.stdout | trim != bench_version
+    or not bench_cfg.stat.exists
   become: true
-  ansible.builtin.command:
-    cmd: mv -f kube-bench /usr/local/bin/
-    chdir: "{{ ansible_facts['env']['HOME'] }}"
-  args:
-    creates: /usr/local/bin/kube-bench
+  block:
+    - name: Create a private download directory for kube-bench
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: kube-bench
+      register: bench_download
+
+    - name: Download kube-bench, pinned by checksum
+      ansible.builtin.get_url:
+        url: "{{ bench_release_url }}"
+        dest: "{{ bench_download.path }}/{{ bench_binary }}"
+        checksum: "sha256:{{ bench_sha256[bench_arch] }}"
+        mode: '0600'
+
+    - name: Remove the checks of the previous kube-bench
+      ansible.builtin.file:
+        path: "{{ bench_home }}"
+        state: absent
+
+    - name: Create the kube-bench directory, writable by root only
+      ansible.builtin.file:
+        path: "{{ bench_home }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Extract kube-bench and its checks
+      ansible.builtin.unarchive:
+        src: "{{ bench_download.path }}/{{ bench_binary }}"
+        dest: "{{ bench_home }}"
+        remote_src: true
+        owner: root
+        group: root
+
+    - name: Install kube-bench
+      ansible.builtin.copy:
+        src: "{{ bench_home }}/kube-bench"
+        dest: /usr/local/bin/kube-bench
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0755'
+
+  always:
+    - name: Remove the kube-bench download directory
+      ansible.builtin.file:
+        path: "{{ bench_download.path }}"
+        state: absent
+      when: bench_download.path is defined
+
+# Earlier versions of this role extracted the archive into the home directory.
+- name: Remove the kube-bench archive and binary earlier runs left in the home directory
+  ansible.builtin.file:
+    path: "{{ ansible_facts['env']['HOME'] }}/{{ item }}"
+    state: absent
+  loop:
+    - kube-bench.tar.gz
+    - kube-bench
 
 - name: Run kube-bench and capture output
   become: true
   ansible.builtin.command:
     cmd: kube-bench --benchmark cis-{{ bench_cis_version }} --config ./cfg/config.yaml --config-dir=./cfg
-    chdir: "{{ ansible_facts['env']['HOME'] }}"
+    chdir: "{{ bench_home }}"
   environment:
     KUBECONFIG: "{{ ansible_facts['env']['HOME'] }}/.kube/config"
   register: bench_output

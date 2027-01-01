@@ -23,6 +23,7 @@
     name: reflector
     chart_ref: emberstack/reflector
     chart_version: "{{ reflector_chart_version }}"
+    update_repo_cache: true
     release_namespace: "{{ reflector_namespace }}"
     values:
       configuration:

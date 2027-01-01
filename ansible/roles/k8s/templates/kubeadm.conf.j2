@@ -1,4 +1,4 @@
-apiVersion: kubeadm.k8s.io/v1beta3
+apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
 localAPIEndpoint:
   advertiseAddress: "{{ k8s_man01_ip }}"
@@ -13,21 +13,25 @@ nodeRegistration:
 patches:
   directory: {{ k8s_patches_dir }}
 ---
-apiVersion: kubeadm.k8s.io/v1beta3
+apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 networking:
   dnsDomain: cluster.local
   podSubnet: {{ k8s_pod_cidr }}
   serviceSubnet: 10.96.0.0/12
 controlPlaneEndpoint: "{{ k8s_controlplane_endpoint }}:{{ k8s_controlplane_port }}"
+# v1beta4 lists extraArgs as name/value pairs (apiserver_audit.yml reads them).
 apiServer:
   extraArgs:
-    profiling: "false"
+    - name: profiling
+      value: "false"
     # Kubelets serve with certificates the cluster CA signs (serverTLSBootstrap
     # below, approved by the csr_approver role): the API server checks them.
-    kubelet-certificate-authority: /etc/kubernetes/pki/ca.crt
-{% for key, value in k8s_audit_extra_args.items() %}
-    {{ key }}: "{{ value }}"
+    - name: kubelet-certificate-authority
+      value: /etc/kubernetes/pki/ca.crt
+{% for arg in k8s_audit_extra_args | dict2items | sort(attribute='key') %}
+    - name: {{ arg.key }}
+      value: "{{ arg.value }}"
 {% endfor %}
   extraVolumes:
 {% for volume in k8s_audit_extra_volumes %}
@@ -46,16 +50,19 @@ apiServer:
 {% endfor %}
 controllerManager:
   extraArgs:
-    profiling: "false"
+    - name: profiling
+      value: "false"
 scheduler:
   extraArgs:
-    profiling: "false"
+    - name: profiling
+      value: "false"
 etcd:
   local:
     # Copies owned by the etcd user (etcd_user.yml): pki/ stays root's.
     extraArgs:
 {% for flag, name in [('cert-file', 'server.crt'), ('key-file', 'server.key'), ('peer-cert-file', 'peer.crt'), ('peer-key-file', 'peer.key')] %}
-      {{ flag }}: {{ k8s_etcd_tls_dir }}/{{ name }}
+      - name: {{ flag }}
+        value: {{ k8s_etcd_tls_dir }}/{{ name }}
 {% endfor %}
     serverCertSANs:
 {% for manager in k8s_managers %}

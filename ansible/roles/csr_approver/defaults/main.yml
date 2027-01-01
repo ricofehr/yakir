@@ -2,9 +2,9 @@
 
 csr_approver_namespace: "kube-csr-approver"
 csr_approver_repo: https://postfinance.github.io/kubelet-csr-approver
-csr_approver_chart_version: "1.2.16"
+csr_approver_chart_version: "1.3.0"
 # The image of that chart version (tag v<version>), pinned by digest.
-csr_approver_image_digest: "sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6"
+csr_approver_image_digest: "sha256:5d517108fa781da3e2735da0e651582510bc65dbf3bbe2d02c78e848caf5b270"
 # The cluster's nodes, as {name, ip}: only these nodes may request a kubelet
 # serving certificate, and only for these names and addresses.
 csr_approver_nodes: []

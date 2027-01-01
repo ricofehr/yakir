@@ -1,5 +1,7 @@
 ---
 
+# A default, not a role var: group_vars (global_cert_manager_version) must win.
+cert_manager_version: "v1.22.0"
 cert_manager_namespace: "kube-cert"
 cert_manager_selfsigned_issuer: "selfsigned-ca"
 cert_manager_staging_issuer: "staging-issuer"

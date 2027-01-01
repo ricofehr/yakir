@@ -36,6 +36,7 @@
     name: argocd
     chart_ref: argo/argo-cd
     chart_version: "{{ gitops_argocd_version }}"
+    update_repo_cache: true
     release_namespace: "{{ gitops_namespace }}"
     values:
       global:
@@ -88,6 +89,7 @@
     name: cloudnative-pg
     chart_ref: cnpg/cloudnative-pg
     chart_version: "{{ gitops_cnpg_version }}"
+    update_repo_cache: true
     release_namespace: "{{ gitops_cnpg_namespace }}"
     create_namespace: true
 

@@ -23,6 +23,7 @@
     name: reloader
     chart_ref: stakater/reloader
     chart_version: "{{ reloader_chart_version }}"
+    update_repo_cache: true
     release_namespace: "{{ reloader_namespace }}"
     values:
       reloader:

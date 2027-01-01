@@ -60,30 +60,30 @@ requirements.txt            Python requirements for ansible installation
 
 | Name | Version | Description |
 |------|---------|-------------|
-| Kubernetes | v1.35.2 | Container Orchestrator |
-| Crio | v1.35 | Container Runtime |
-| Cilium | v1.19.1 | CNI Plugin (set this one with "-c cilium") |
-| Calico | v3.31.4 | CNI Plugin (set this one with "-c calico") |
-| Flannel | v0.28.1 | CNI Plugin (set this one with "-c flannel") |
-| Getekeeper | v3.21.1 | Apply OpenPolicyAgent rules |
-| local-path | v0.0.38 | Default StorageClass: volumes as directories of a dedicated filesystem of the node |
-| Cert Manager | v1.19.4 | Generate SSL certs for ingress object with auto-signed CA or lets-encrypt (set with bash parameter) |
-| Ingress Controller | v3.6.7 | Traefik Ingress Controller |
-| Fluentbit | v4.2.3 | Cluster Log collector service |
-| Loki | v3.6.11 | Cluster Log storage, queried from Grafana (no dedicated UI) |
-| Prometheus | v3.10.0 | Cluster Monitoring metrics storage |
-| Grafana | v12.3.1 | Cluster Monitoring metrics visualization |
-| Tempo | v3.1.1 | Cluster trace storage, queried from Grafana |
-| OpenTelemetry Collector | v0.163.2 | Cluster OTLP endpoint routing traces, metrics and logs to Tempo, Prometheus and Loki |
-| OpenTelemetry Operator | v0.162.0 | Auto-instrumentation of the pods that opt in through an Instrumentation resource |
-| Velero | v1.18.0 | Cluster Backup service, set a complete daily backup on external S3 service |
-| Kube-bench | v0.15.0 | Install kube-bench on first manager node, run the CIS 1.12 benchmark on each playbook execution, and show its failed checks |
-| kubelet-csr-approver | v1.2.16 | Approve the kubelets' serving certificate requests, only for the inventory's nodes and addresses |
-| Reloader | v1.4.22 | Restart the annotated workloads when a ConfigMap or a Secret they reference changes |
-| Reflector | v10.0.65 | Mirror an annotated ConfigMap or Secret into other namespaces, and keep the copies in step |
-| Argo CD | v3.5.3 | GitOps controller reconciling the ai-factory applications (deployed only with --gitops-repo) |
-| CloudNativePG | v1.30.0 | PostgreSQL operator backing the ai-factory applications (deployed only with --gitops-repo) |
-| Kube-OVN | v1.17.2 | Secondary pod networks (VPCs, NAT gateways) next to the primary CNI (deployed only with --cloud-in-k8s) |
+| Kubernetes | v1.36.8 | Container Orchestrator |
+| Crio | v1.36 | Container Runtime |
+| Cilium | v1.20.6 | CNI Plugin (set this one with "-c cilium") |
+| Calico | v3.33.1 | CNI Plugin (set this one with "-c calico") |
+| Flannel | v0.29.0 | CNI Plugin (set this one with "-c flannel") |
+| Gatekeeper | v3.24.0 | Apply OpenPolicyAgent rules |
+| local-path | v0.0.39 | Default StorageClass: volumes as directories of a dedicated filesystem of the node |
+| Cert Manager | v1.22.0 | Generate SSL certs for ingress object with auto-signed CA or lets-encrypt (set with bash parameter) |
+| Ingress Controller | v3.8.3 | Traefik Ingress Controller |
+| Fluentbit | v5.2.2 | Cluster Log collector service |
+| Loki | v3.7.11 | Cluster Log storage, queried from Grafana (no dedicated UI) |
+| Prometheus | v3.17.0 | Cluster Monitoring metrics storage |
+| Grafana | v13.4.1 | Cluster Monitoring metrics visualization |
+| Tempo | v3.1.2 | Cluster trace storage, queried from Grafana |
+| OpenTelemetry Collector | v0.167.0 | Cluster OTLP endpoint routing traces, metrics and logs to Tempo, Prometheus and Loki |
+| OpenTelemetry Operator | v0.165.0 | Auto-instrumentation of the pods that opt in through an Instrumentation resource |
+| Velero | v1.18.5 | Cluster Backup service, set a complete daily backup on external S3 service |
+| Kube-bench | v0.17.0 | Install kube-bench on first manager node, run the CIS 2.0 benchmark on each playbook execution, and show its failed checks |
+| kubelet-csr-approver | v1.3.0 | Approve the kubelets' serving certificate requests, only for the inventory's nodes and addresses |
+| Reloader | v1.4.25 | Restart the annotated workloads when a ConfigMap or a Secret they reference changes |
+| Reflector | v10.0.81 | Mirror an annotated ConfigMap or Secret into other namespaces, and keep the copies in step |
+| Argo CD | v3.6.7 | GitOps controller reconciling the ai-factory applications (deployed only with --gitops-repo) |
+| CloudNativePG | v1.31.0 | PostgreSQL operator backing the ai-factory applications (deployed only with --gitops-repo) |
+| Kube-OVN | v1.17.6 | Secondary pod networks (VPCs, NAT gateways) next to the primary CNI (deployed only with --cloud-in-k8s) |
 | Multus | v4.3.2 | CNI meta-plugin attaching pods to those networks (deployed only with --cloud-in-k8s) |
 | CDI | v1.67.0 | Imports disk images into persistent volumes (deployed only with --cloud-in-k8s) |
 | KubeVirt | v1.10.0 | Runs virtual machines on the workers (deployed only with --cloud-in-k8s) |

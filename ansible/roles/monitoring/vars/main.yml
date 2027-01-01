@@ -1,7 +1,7 @@
 ---
 
 monitoring_prometheus_repo: "https://prometheus-community.github.io/helm-charts"
-monitoring_grafana_repo: "https://grafana.github.io/helm-charts"
+monitoring_grafana_repo: "https://grafana-community.github.io/helm-charts"
 
 monitoring_prometheus_flags:
   - web.enable-lifecycle

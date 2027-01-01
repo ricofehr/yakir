@@ -1,5 +1,6 @@
 ---
 
 crio_version: "{{ global_crio_version }}"
+crio_kubernetes_version: "{{ global_kubernetes_version }}"
 
 ...

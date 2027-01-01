@@ -23,11 +23,13 @@
     name: ingress-traefik
     chart_ref: ingress-traefik/traefik
     chart_version: "{{ ingress_chart_version }}"
+    update_repo_cache: true
     release_namespace: "{{ ingress_namespace }}"
     create_namespace: true
     values:
       service:
-        type: "NodePort"
+        spec:
+          type: "NodePort"
       ports:
         web:
           port: 8000

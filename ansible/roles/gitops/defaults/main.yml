@@ -3,8 +3,8 @@
 gitops_namespace: "gitops"
 gitops_cnpg_namespace: "cnpg-system"
 
-gitops_argocd_version: "10.9.2"
-gitops_cnpg_version: "0.29.0"
+gitops_argocd_version: "10.21.2"
+gitops_cnpg_version: "0.30.0"
 
 gitops_domain: "k8s.local"
 gitops_argocd_domain: "gitops.{{ gitops_domain }}"
