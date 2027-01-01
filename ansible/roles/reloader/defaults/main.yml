@@ -1,7 +1,7 @@
 ---
 
 reloader_namespace: "reloader"
-reloader_chart_version: "2.2.18"
+reloader_chart_version: "2.2.21"
 
 # Opt-in by default: a workload is restarted only when it carries the
 # reloader.stakater.com/auto annotation. Set to true to reload every workload

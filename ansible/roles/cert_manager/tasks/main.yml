@@ -17,9 +17,11 @@
     name: cert-manager
     chart_ref: cert-manager/cert-manager
     chart_version: "{{ cert_manager_version }}"
+    update_repo_cache: true
     release_namespace: "{{ cert_manager_namespace }}"
     values:
-      installCRDs: true
+      crds:
+        enabled: true
       containerSecurityContext:
         allowPrivilegeEscalation: false
         capabilities:

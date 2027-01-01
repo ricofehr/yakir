@@ -1,6 +1,8 @@
 ---
 
-crio_version: 1.32
+crio_version: "1.36"
+# The Kubernetes minor the cluster runs: cri-o must be the same one.
+crio_kubernetes_version: "1.36"
 
 crio_mirror: ""
 crio_mirror_insecure: false

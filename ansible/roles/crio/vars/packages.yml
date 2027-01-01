@@ -1,4 +1,6 @@
 ---
 
+# Pinned to the stream's minor: a host reset with kubeadm keeps its packages,
+# and a bare name would leave an older cri-o in place.
 crio_packages:
-    - cri-o
+    - "cri-o={{ crio_version }}.*"

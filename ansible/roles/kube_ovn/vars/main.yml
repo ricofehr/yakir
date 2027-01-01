@@ -6,7 +6,7 @@
 # kube_ovn_version.
 kube_ovn_chart: "kube-ovn-v2"
 kube_ovn_chart_url: "https://kubeovn.github.io/kube-ovn/{{ kube_ovn_chart }}-{{ kube_ovn_version }}.tgz"
-kube_ovn_chart_sha256: "27711d3375b87d22bf04aacc03e77d6d991783763d991eb3bc26c2a6abcdf2fd"
+kube_ovn_chart_sha256: "b02229c6ec1ae9db1994d00855f9c5223411b7e62d2b877ecfc5d4958013434b"
 # Kube-OVN reads its NAT gateway settings from kube-system, wherever it runs.
 kube_ovn_namespace: "kube-system"
 # The chart schedules OVN's central databases on the nodes carrying this label.

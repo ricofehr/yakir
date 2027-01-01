@@ -93,19 +93,21 @@
   when: logcollect_basic_auth_ready
   no_log: true
 
-- name: Add grafana chart repo
+# The open-source loki chart (grafana/loki is kept for Grafana Enterprise Logs).
+- name: Add grafana-community chart repo
   kubernetes.core.helm_repository:
-    name: grafana
+    name: grafana-community
     repo_url: "{{ logcollect_loki_repo }}"
 
 - name: Deploy loki
   kubernetes.core.helm:
     name: loki
-    chart_ref: grafana/loki
+    chart_ref: grafana-community/loki
     chart_version: "{{ logcollect_loki_version }}"
+    update_repo_cache: true
     release_namespace: "{{ logcollect_namespace }}"
     values:
-      deploymentMode: SingleBinary
+      deploymentMode: Monolithic
       loki:
         auth_enabled: false
         tracing:
@@ -218,6 +220,7 @@
     name: fluentbit
     chart_ref: fluentbit/fluent-bit
     chart_version: "{{ logcollect_fluentbit_version }}"
+    update_repo_cache: true
     release_namespace: "{{ logcollect_namespace }}"
     values:
       # The managers write the API audit log: Fluent Bit runs there too.

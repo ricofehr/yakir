@@ -1,5 +1,14 @@
 ---
 
+# The kubelet and cri-o minors move together: cri-o supports only its own.
+- name: Refuse a cri-o stream other than the Kubernetes minor
+  ansible.builtin.assert:
+    that: crio_version == crio_kubernetes_version
+    fail_msg: >-
+      cri-o is pinned to the {{ crio_version }} stream and Kubernetes to
+      {{ crio_kubernetes_version }}: set global_crio_version to the Kubernetes minor.
+    quiet: true
+
 - name: Add br_netfilter module
   become: true
   community.general.modprobe:

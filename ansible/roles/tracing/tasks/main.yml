@@ -73,6 +73,7 @@
     name: opentelemetry-operator
     chart_ref: opentelemetry/opentelemetry-operator
     chart_version: "{{ tracing_otel_operator_version }}"
+    update_repo_cache: true
     release_namespace: "{{ tracing_namespace }}"
 
 - name: Deploy tempo
@@ -80,6 +81,7 @@
     name: tempo
     chart_ref: grafana-community/tempo
     chart_version: "{{ tracing_tempo_version }}"
+    update_repo_cache: true
     release_namespace: "{{ tracing_namespace }}"
     values:
       persistence:
@@ -123,6 +125,7 @@
     name: otel-collector
     chart_ref: opentelemetry/opentelemetry-collector
     chart_version: "{{ tracing_otel_collector_version }}"
+    update_repo_cache: true
     release_namespace: "{{ tracing_namespace }}"
     values:
       mode: deployment

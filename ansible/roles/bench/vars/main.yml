@@ -2,5 +2,12 @@
 
 bench_binary: kube-bench_{{ bench_version }}_linux_{{ bench_arch }}.tar.gz
 bench_release_url: https://github.com/aquasecurity/kube-bench/releases/download/v{{ bench_version }}/{{ bench_binary }}
+# The release's checksums.txt for bench_version: change them with it.
+bench_sha256:
+  amd64: "6cdba6e4a191beca209270b4ff8d4f49405a865532b648f29c3b97ab110567ff"
+  arm64: "e711180a24be81e69dc6f18ca3f8ebeac2614b78696ffe26887d923b66a232c0"
+# Root's copy of the benchmarks: kube-bench runs their audit commands as root,
+# so no other account may write them.
+bench_home: /usr/local/share/kube-bench
 
 ...

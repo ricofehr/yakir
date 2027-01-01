@@ -134,6 +134,7 @@
     name: prometheus
     chart_ref: prometheus/prometheus
     chart_version: "{{ monitoring_prometheus_version }}"
+    update_repo_cache: true
     release_namespace: "{{ monitoring_namespace }}"
     values:
       alertmanager:
@@ -253,9 +254,11 @@
       prometheus-node-exporter:
         extraArgs: "{{ ['--collector.drm'] if monitoring_drm_collector_enabled | bool else [] }}"
 
-- name: Add grafana chart repo
+# The maintained home of the grafana chart (grafana/grafana stopped at 10.5.15).
+# Its own repository name: a host keeps the old "grafana" entry across rebuilds.
+- name: Add grafana-community chart repo
   kubernetes.core.helm_repository:
-    name: grafana
+    name: grafana-community
     repo_url: "{{ monitoring_grafana_repo }}"
 
 - name: Deploy CM grafana for k8s dashboard
@@ -271,8 +274,9 @@
 - name: Deploy Grafana
   kubernetes.core.helm:
     name: grafana
-    chart_ref: grafana/grafana
+    chart_ref: grafana-community/grafana
     chart_version: "{{ monitoring_grafana_version }}"
+    update_repo_cache: true
     release_namespace: "{{ monitoring_namespace }}"
     values:
       # One pod: the dashboards volume is ReadWriteOnce, so a second replica

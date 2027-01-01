@@ -40,6 +40,7 @@
     name: kubelet-csr-approver
     chart_ref: kubelet-csr-approver/kubelet-csr-approver
     chart_version: "{{ csr_approver_chart_version }}"
+    update_repo_cache: true
     release_namespace: "{{ csr_approver_namespace }}"
     values:
       providerRegex: >-

@@ -1,6 +1,6 @@
 ---
 
-kube_ovn_version: "v1.17.2"
+kube_ovn_version: "v1.17.6"
 # The managers, as the inventory lists them: OVN's central databases run there.
 kube_ovn_k8s_managers: []
 

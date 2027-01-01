@@ -13,10 +13,10 @@ readonly COLLECTIONS_DIR="ansible/collections"
 
 # name version commit-of-the-release-tag
 readonly FALLBACK="\
-community.general 12.2.0 8919a545d303cd5def92f85b3cc4829f422e446b
-ansible.posix 2.1.0 e54b8bf68f583f2324861a8cb113d4f1bb20f3de
+community.general 12.6.8 3bc13b2246a3961b0be7719eb1d94217d9d42e0b
+ansible.posix 2.2.2 e98d9a0756458be1ac710988498000973889075c
 kubernetes.core 6.4.0 90bc4c4b3b34c96a9df5e2c2d32a061c592eee4f
-community.crypto 3.1.0 c9c3a41291dbb87aa4870003aef9e2572f33d76f"
+community.crypto 3.7.0 91f6ba4ba0ad5947d54fbe9dbe0873efb92a58e0"
 
 # Prints "name version" for every collection requirements.yml pins.
 pinned_collections() {

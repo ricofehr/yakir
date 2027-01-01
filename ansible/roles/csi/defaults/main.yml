@@ -1,7 +1,7 @@
 ---
 
 # local-path: volumes as directories of the node they are first used on.
-csi_local_path_version: "v0.0.38"
+csi_local_path_version: "v0.0.39"
 csi_local_path_dir: "/opt/k8s-pvs"
 # Node name -> its volume directory. A node not listed, or listed with the
 # default, uses csi_local_path_dir.
@@ -12,6 +12,6 @@ csi_local_path_storage_class: "local-path"
 # was written against. Bump the checksum with csi_local_path_version.
 csi_local_path_manifest_url: >-
   https://raw.githubusercontent.com/rancher/local-path-provisioner/{{ csi_local_path_version }}/deploy/local-path-storage.yaml
-csi_local_path_manifest_sha256: "85003e103b1582ec3e745ed89b3f6d9f92b669c8cab5324b9016014200d23fe8"
+csi_local_path_manifest_sha256: "6e588dc255fea9799e13e5d34336fbd84fe1d9a9700acf61c6dd6138cc754103"
 
 ...
